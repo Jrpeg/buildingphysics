@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { FrameSolver, type MemberForces } from '../src/sim/frame'
-import { bucklingStress, heatStrength } from '../src/sim/capacity'
+import { bucklingStress } from '../src/sim/capacity'
+import { lookup, MATERIALS } from '../src/sim/materials'
 
 const E = 200e9
 const G = 77e9
@@ -103,5 +104,5 @@ describe('member capacity', () => {
     near(bucklingStress(20, 0.1, 355e6, E), (0.877 * Math.PI ** 2 * E) / 200 ** 2)
     expect(bucklingStress(0.5, 0.1, 355e6, E) / 355e6).toBeGreaterThan(0.98)
   })
-  it('steel at 600 °C keeps about 47% of its strength', () => expect(heatStrength(600)).toBeCloseTo(0.47))
+  it('steel at 600 °C keeps about 47% of its strength', () => expect(lookup(MATERIALS.steel.hotStrength, 600)).toBeCloseTo(0.47))
 })

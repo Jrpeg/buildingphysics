@@ -1,4 +1,4 @@
-import { buildBuilding, type BuildingSpec } from './sim/building'
+import { buildBuilding, type Building, type BuildingSpec } from './sim/building'
 import type { HazardInstance, Vec3 } from './hazards'
 
 export interface Preset {
@@ -7,12 +7,22 @@ export interface Preset {
   hazards(spec: BuildingSpec): HazardInstance[]
 }
 
-/** Returns a function that puts a hazard on the column at a grid position. */
-function columnPicker(spec: BuildingSpec) {
-  const b = buildBuilding(spec)
+/** Every column on a storey, with its grid position. */
+function columnsOn(b: Building, storey: number): { ix: number; iz: number; part: number }[] {
+  const out = []
+  for (let iz = 0; iz < b.spec.nz; iz++)
+    for (let ix = 0; ix < b.spec.nx; ix++) {
+      const m = b.columnAt(storey, ix, iz)
+      if (m >= 0) out.push({ ix, iz, part: b.memberPart[m] })
+    }
+  return out
+}
+
+/** Returns a function that puts a hazard on the column nearest a grid position. */
+function columnPicker(b: Building) {
   return (type: string, storey: number, ix: number, iz: number, params: Record<string, number>): HazardInstance => {
-    const name = `Column ${String.fromCharCode(65 + ix)}${iz + 1}, storey ${storey}`
-    const part = b.parts.findIndex((p) => p.label === name)
+    const far = (c: { ix: number; iz: number }) => Math.hypot(c.ix - ix, c.iz - iz)
+    const { part } = columnsOn(b, Math.min(storey, b.spec.storeys)).reduce((best, c) => (far(c) < far(best) ? c : best))
     const point = [...b.parts[part].pos] as Vec3
     return { type, params, target: { part, point, from: [point[0], point[1], b.depth / 2 + 80] } }
   }
@@ -23,32 +33,29 @@ export const PRESETS: Preset[] = [
     name: 'Controlled demolition',
     blurb: 'Charges on two storeys, fired row by row.',
     hazards(spec) {
-      const on = columnPicker(spec)
-      const out: HazardInstance[] = []
-      for (const storey of [1, 2])
-        for (let iz = 0; iz < spec.nz; iz++)
-          for (let ix = 0; ix < spec.nx; ix++)
-            out.push(on('charge', storey, ix, iz, { mass: 20, delay: 1 + ix * 0.3 + (storey - 1) * 0.15 }))
-      return out
+      const b = buildBuilding(spec)
+      const on = columnPicker(b)
+      return [1, 2].flatMap((storey) => columnsOn(b, storey).map(({ ix, iz }) => on('charge', storey, ix, iz, { mass: 20, delay: 1 + ix * 0.3 + (storey - 1) * 0.15 })))
     },
   },
   {
     name: 'Lose one column',
-    blurb: 'A well-built frame should bridge the gap.',
-    hazards: (spec) => [columnPicker(spec)('cut', 1, 0, spec.nz - 1, { delay: 1 })],
+    blurb: 'A tough frame bridges the gap. A brittle one cannot.',
+    hazards: (spec) => [columnPicker(buildBuilding(spec))('cut', 1, 0, spec.nz - 1, { delay: 1 })],
   },
   {
     name: 'Knock out one side',
     blurb: 'Removes one row of columns. Can the next row take the load?',
     hazards(spec) {
-      const on = columnPicker(spec)
-      return Array.from({ length: spec.nz }, (_, iz) => on('cut', 1, 0, iz, { delay: 1 }))
+      const b = buildBuilding(spec)
+      const on = columnPicker(b)
+      return columnsOn(b, 1).filter((c) => c.ix === 0).map(({ ix, iz }) => on('cut', 1, ix, iz, { delay: 1 }))
     },
   },
   {
     name: 'Wrecking ball',
     blurb: '60 tonnes into the third storey.',
-    hazards: (spec) => [columnPicker(spec)('ball', 3, 1, spec.nz - 1, { mass: 60, cable: 40, angle: 85 })],
+    hazards: (spec) => [columnPicker(buildBuilding(spec))('ball', 3, 1, spec.nz - 1, { mass: 60, cable: 40, angle: 85 })],
   },
   {
     name: 'Earthquake',
@@ -57,7 +64,7 @@ export const PRESETS: Preset[] = [
   },
   {
     name: 'Tower fire',
-    blurb: 'Steel on three storeys softens until it gives way.',
+    blurb: 'Heat on three storeys weakens the frame until it gives way.',
     hazards: (spec) => [{ type: 'fire', params: { storey: Math.max(1, Math.round(spec.storeys * 0.65)), floors: 3, peak: 900, time: 10 } }],
   },
 ]

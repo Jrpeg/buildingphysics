@@ -1,31 +1,9 @@
-/** How much a steel member can carry, and how heat reduces it. */
-import { STEEL, type Member } from './building'
+/** How much a member can carry, and how it fails. */
+import type { Member } from './building'
 import type { MemberForces } from './frame'
+import { lookup } from './materials'
 
-/** Expected steel strength runs a little above its specified minimum. */
-const OVERSTRENGTH = 1.1
-/**
- * The solver is elastic, but steel bends plastically before it snaps. Dividing the
- * elastic moment by these factors allows for that, as progressive-collapse guidelines do.
- */
-const DUCTILITY = { column: 1.5, beam: 3, brace: 1 }
-
-export type FailureMode = 'Buckled' | 'Crushed' | 'Bent past limit' | 'Snapped in tension' | 'Sheared'
-
-function lookup(table: [number, number][], T: number): number {
-  if (T <= table[0][0]) return table[0][1]
-  for (let i = 1; i < table.length; i++)
-    if (T <= table[i][0]) {
-      const [t0, k0] = table[i - 1]
-      const [t1, k1] = table[i]
-      return k0 + ((k1 - k0) * (T - t0)) / (t1 - t0)
-    }
-  return table[table.length - 1][1]
-}
-
-/** Eurocode 3 reduction factors for hot steel. */
-export const heatStrength = (T: number) => lookup([[400, 1], [500, 0.78], [600, 0.47], [700, 0.23], [800, 0.11], [1000, 0.04]], T)
-export const heatStiffness = (T: number) => lookup([[100, 1], [500, 0.6], [600, 0.31], [700, 0.13], [800, 0.09], [1000, 0.045]], T)
+export type FailureMode = 'Buckled' | 'Crushed' | 'Bent past limit' | 'Cracked in bending' | 'Pulled apart' | 'Sheared'
 
 /** Critical compressive stress for an unbraced length (AISC 360, E3). */
 export function bucklingStress(Le: number, r: number, fy: number, E: number): number {
@@ -39,25 +17,48 @@ export interface Check {
   mode: FailureMode
 }
 
-/** Combined axial load and bending (AISC 360, H1-1), plus shear. `k` scales strength. */
+/** `k` scales strength. */
 export function checkMember(m: Member, f: MemberForces, Le: number, k: number, T: number, out: Check): void {
-  const fy = STEEL.fy * OVERSTRENGTH * k * heatStrength(T)
-  const squash = f.N > 0 ? fy : bucklingStress(Le, m.r, fy, STEEL.E * heatStiffness(T))
-  const p = Math.abs(f.N) / (m.A * squash)
-  const b = m.kind === 'brace' ? 0 : (f.My / m.Zy + f.Mz / m.Zz) / (fy * DUCTILITY[m.kind])
-  const shear = f.V / (0.3 * fy * m.A)
-  const combined = p >= 0.2 ? p + (8 / 9) * b : p / 2 + b
-  out.util = Math.max(combined, shear)
-  out.mode = shear > combined ? 'Sheared' : b > p ? 'Bent past limit' : f.N > 0 ? 'Snapped in tension' : squash < 0.8 * fy ? 'Buckled' : 'Crushed'
+  const mat = m.mat
+  const s = k * lookup(mat.hotStrength, T)
+  const E = mat.E * lookup(mat.hotStiffness, T)
+  const squash = mat.fc * s
+  const buckle = bucklingStress(Le, m.r, squash, E)
+  const duct = m.kind === 'brace' ? 1 : mat.ductility[m.kind]
+  // Bending as a stress: the larger of nothing (braces are pinned) or both directions added.
+  const bend = m.kind === 'brace' ? 0 : (f.My / m.Zy + f.Mz / m.Zz) / duct
+  const axial = Math.abs(f.N) / m.A
+  const p = axial / (f.N > 0 ? mat.ft * s : buckle)
+
+  let util: number
+  let mode: FailureMode
+  if (mat.brittle) {
+    // The load above holds a brittle column together: cracks open only once
+    // bending overcomes it. The squeezed side must also not crush.
+    const open = (bend - (f.N < 0 ? axial : 0)) / (mat.fb * s) + (f.N > 0 ? p : 0)
+    const crush = f.N < 0 ? p + bend / squash : bend / squash
+    util = Math.max(open, crush)
+    mode = open > crush ? (f.N > 0 && p > open / 2 ? 'Pulled apart' : 'Cracked in bending') : squash > 1.25 * buckle ? 'Buckled' : 'Crushed'
+  } else {
+    // Combined axial load and bending (AISC 360, H1-1).
+    const b = bend / (mat.fb * s)
+    util = p >= 0.2 ? p + (8 / 9) * b : p / 2 + b
+    mode = b > p ? 'Bent past limit' : f.N > 0 ? 'Pulled apart' : squash > 1.25 * buckle ? 'Buckled' : 'Crushed'
+  }
+  // Being squeezed helps joints and cracks grip.
+  const grip = mat.metal || f.N > 0 ? 0 : 0.4 * Math.min(axial, 0.3 * squash)
+  const shear = f.V / ((mat.fv * s + grip) * m.A)
+  out.util = Math.max(util, shear)
+  out.mode = shear > util ? 'Sheared' : mode
 }
 
-/** Energy to fold a member through plastic hinges, in joules. */
+/** Energy to break a member, in joules. */
 export function breakEnergy(m: Member, k: number): number {
-  return (m.kind === 'brace' ? 1e5 : 1.2 * STEEL.fy * m.Zz) * k
+  return m.mat.toughness * m.A * m.L * k * (m.kind === 'brace' ? 0.15 : 1)
 }
 
 /** Largest force a member can pass on before it gives way, in newtons. */
 export function breakForce(m: Member, k: number): number {
-  const F = m.kind === 'column' ? STEEL.fy * m.A : m.kind === 'beam' ? (8 * STEEL.fy * m.Zz) / m.L : 0.2 * STEEL.fy * m.A
-  return F * k
+  const { fc, fb } = m.mat
+  return k * (m.kind === 'column' ? fc * m.A : m.kind === 'beam' ? (8 * fb * m.Zz) / m.L : 0.2 * Math.min(fc, m.mat.ft) * m.A)
 }

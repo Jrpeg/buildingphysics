@@ -3,11 +3,13 @@ import '@fontsource/barlow-semi-condensed/latin-600.css'
 import './style.css'
 import { hazardByType, HAZARDS, type HazardDef, type HazardInstance, type ParamDef } from './hazards'
 import { PRESETS } from './presets'
+import { TEMPLATES, type Template } from './templates'
 import type { FrameMessage, ToWorker } from './protocol'
 import { buildBuilding, DEFAULT_SPEC, type Building, type BuildingSpec } from './sim/building'
+import { FLOORS, MATERIALS } from './sim/materials'
 import { View, type Hit } from './ui/view'
 
-interface Saved { name: string; spec: BuildingSpec; hazards: HazardInstance[] }
+interface Saved { name: string; building?: string; spec: BuildingSpec; hazards: HazardInstance[] }
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, props: Record<string, unknown> = {}, ...kids: (Node | string)[]): HTMLElementTagNameMap[K] => {
@@ -20,7 +22,8 @@ const view = new View($('view'))
 const worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' })
 const send = (m: ToWorker) => worker.postMessage(m)
 
-let spec: BuildingSpec = { ...DEFAULT_SPEC }
+let template = TEMPLATES[0]
+let spec: BuildingSpec = { ...template.spec }
 let building: Building
 let hazards: HazardInstance[] = []
 let preset: string | null = null
@@ -68,6 +71,8 @@ worker.onmessage = (e: MessageEvent<FrameMessage>) => {
   last = e.data
   view.setFrame(last)
   readout()
+  if (phase === 'ready' && last.stats.maxUtil > 1)
+    $('log').replaceChildren(el('li', { className: 'empty' }, `Too weak to stand: its own weight loads it to ${Math.round(last.stats.maxUtil * 100)}% of capacity. It will fail as soon as you press Run.`))
   appendLog(last)
 }
 worker.onerror = (e) => {
@@ -192,10 +197,12 @@ function presetList(): void {
           spec = { ...DEFAULT_SPEC, ...s.spec }
           hazards = structuredClone(s.hazards)
           preset = null
+          template = TEMPLATES.find((t) => t.name === s.building) ?? TEMPLATES[0]
+          gallery()
           specPanel()
           rebuild(true)
         },
-      }, s.name, el('small', {}, `Saved, ${s.spec.storeys} storeys`)),
+      }, s.name, el('small', {}, `Saved, ${s.building ?? 'Office tower'}`)),
       el('button', { className: 'link', ariaLabel: `Delete ${s.name}`, onclick: () => (store(mine.filter((_, k) => k !== i)), presetList()) }, 'Delete'),
     )),
   )
@@ -208,13 +215,36 @@ function loadPreset(name: string): void {
   rebuild()
 }
 
+function gallery(): void {
+  $('current').replaceChildren(template.name, el('small', {}, template.facts))
+  $('about').textContent = template.blurb
+  $('templates').replaceChildren(...TEMPLATES.map((t) => {
+    const b = el('button', { className: 'load', onclick: () => loadTemplate(t) }, t.name, el('small', {}, t.facts))
+    b.setAttribute('aria-current', String(t === template))
+    return el('li', {}, b)
+  }))
+}
+
+function loadTemplate(t: Template): void {
+  template = t
+  spec = { ...t.spec }
+  hazards = preset ? PRESETS.find((p) => p.name === preset)!.hazards(spec) : hazards.filter((h) => !h.target)
+  $<HTMLDetailsElement>('gallery').open = false
+  gallery()
+  specPanel()
+  rebuild(true)
+}
+
+/** Settings that only make sense when the shape can stretch. */
+const FLEXIBLE = ['box', 'setback', 'wedge']
 const SPEC_FIELDS: ParamDef[] = [
-  { key: 'storeys', label: 'Storeys', min: 2, max: 40, step: 1, value: 0, unit: '' },
-  { key: 'nx', label: 'Columns, A to F', min: 2, max: 6, step: 1, value: 0, unit: '' },
-  { key: 'nz', label: 'Columns, 1 to 6', min: 2, max: 6, step: 1, value: 0, unit: '' },
-  { key: 'bay', label: 'Column spacing', min: 4, max: 9, step: 0.5, value: 0, unit: 'm' },
-  { key: 'storeyH', label: 'Storey height', min: 3, max: 5, step: 0.1, value: 0, unit: 'm' },
+  { key: 'storeys', label: 'Storeys', min: 2, max: 48, step: 1, value: 0, unit: '' },
+  { key: 'nx', label: 'Columns across', min: 2, max: 8, step: 1, value: 0, unit: '' },
+  { key: 'nz', label: 'Columns deep', min: 2, max: 8, step: 1, value: 0, unit: '' },
+  { key: 'bay', label: 'Column spacing', min: 4, max: 10, step: 0.1, value: 0, unit: 'm' },
+  { key: 'storeyH', label: 'Storey height', min: 3, max: 8, step: 0.05, value: 0, unit: 'm' },
   { key: 'strength', label: 'Strength against design', min: 0.5, max: 2, step: 0.05, value: 0, unit: '×' },
+  { key: 'lean', label: 'Lean', min: 0, max: 25, step: 0.5, value: 0, unit: '°' },
 ]
 
 function specPanel(): void {
@@ -231,9 +261,23 @@ function specPanel(): void {
     }, 150)
   }
   const bracing = el('input', { type: 'checkbox', checked: spec.bracing, onchange: () => change({ bracing: bracing.checked }) })
+  const flexible = FLEXIBLE.includes(spec.shape)
+  const choose = (label: string, key: 'columns' | 'beams' | 'floors', options: Record<string, { name: string; blurb?: string }>) => {
+    const note = el('small', {}, options[spec[key]].blurb ?? '')
+    const select = el('select', {
+      onchange: () => {
+        note.textContent = options[select.value].blurb ?? ''
+        change({ [key]: select.value })
+      },
+    }, ...Object.entries(options).map(([id, o]) => el('option', { value: id, selected: id === spec[key] }, o.name)))
+    return el('label', { className: 'pick' }, el('span', {}, label), select, ...(options[spec[key]].blurb ? [note] : []))
+  }
   $('spec').replaceChildren(
-    ...SPEC_FIELDS.map((p) => slider(p, spec[p.key as 'storeys'], (v) => change({ [p.key]: v }))),
-    el('label', { className: 'check' }, bracing, 'Diagonal bracing on each face'),
+    choose(spec.wall[0] ? 'Walls' : 'Columns', 'columns', MATERIALS),
+    choose('Beams', 'beams', MATERIALS),
+    choose('Floors', 'floors', FLOORS),
+    ...SPEC_FIELDS.filter((p) => flexible || p.key === 'strength' || p.key === 'lean').map((p) => slider(p, spec[p.key as 'storeys'], (v) => change({ [p.key]: v }))),
+    ...(flexible ? [el('label', { className: 'check' }, bracing, 'Diagonal bracing on each face')] : []),
   )
 }
 
@@ -313,7 +357,7 @@ $('save').onclick = () => {
 $('saveform').onsubmit = (e) => {
   e.preventDefault()
   const name = $<HTMLInputElement>('savename')
-  store([...saved(), { name: name.value.trim() || 'Untitled', spec, hazards }])
+  store([...saved(), { name: name.value.trim() || 'Untitled', building: template.name, spec, hazards }])
   name.value = ''
   $('saveform').hidden = true
   presetList()
@@ -347,6 +391,7 @@ addEventListener('keydown', (e) => {
 })
 
 segments()
+gallery()
 specPanel()
 // Wait for the typeface so the column-grid labels are drawn with it.
 document.fonts.load('600 50px "Barlow Semi Condensed"').finally(() => {

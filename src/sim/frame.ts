@@ -22,6 +22,8 @@ export interface FrameElement {
   b: number
   L: number
   alive: boolean
+  /** Rests on its ends without being fixed to them, so it carries load but passes on no bending. */
+  simple: boolean
   /** Stiffness multiplier, below 1 when heated. */
   scale: number
   /** Uniform load per metre, acting straight down. */
@@ -83,13 +85,13 @@ export class FrameSolver {
     this.tmp = new Float64Array(6 * nodes)
   }
 
-  addElement(a: number, b: number, E: number, G: number, s: Section, axialOnly = false): number {
+  addElement(a: number, b: number, E: number, G: number, s: Section, axialOnly = false, towards?: [number, number, number], simple = false): number {
     const p = this.pos
     const d = [p[3 * b] - p[3 * a], p[3 * b + 1] - p[3 * a + 1], p[3 * b + 2] - p[3 * a + 2]]
     const L = Math.hypot(d[0], d[1], d[2])
     const x = d.map((c) => c / L)
-    // Local y is as close to vertical as possible, so beams bend about their strong axis.
-    const ref = Math.abs(x[1]) > 0.99 ? [1, 0, 0] : [0, 1, 0]
+    // Unless told otherwise, local y is as close to vertical as possible, so beams bend about their strong axis.
+    const ref = towards ?? (Math.abs(x[1]) > 0.99 ? [1, 0, 0] : [0, 1, 0])
     let z = [x[1] * ref[2] - x[2] * ref[1], x[2] * ref[0] - x[0] * ref[2], x[0] * ref[1] - x[1] * ref[0]]
     const zl = Math.hypot(z[0], z[1], z[2])
     z = z.map((c) => c / zl)
@@ -133,8 +135,8 @@ export class FrameSolver {
           for (let m = 0; m < 3; m++) sum += R[3 * m + i] * kT[12 * (3 * bi + m) + j]
           kG[12 * (3 * bi + i) + j] = sum
         }
-    const down: [number, number, number] = axialOnly ? [0, 0, 0] : [-x[1], -y[1], -z[1]]
-    return this.elements.push({ a, b, L, alive: true, scale: 1, w: 0, down, kG, kT, R }) - 1
+    const down: [number, number, number] = axialOnly && !simple ? [0, 0, 0] : [-x[1], -y[1], -z[1]]
+    return this.elements.push({ a, b, L, simple, alive: true, scale: 1, w: 0, down, kG, kT, R }) - 1
   }
 
   /** Lay out the matrix envelope. Call once, after adding every element. */
@@ -268,6 +270,7 @@ export class FrameSolver {
       const half = (e.w * e.L) / 2
       F[6 * e.a + 1] -= half
       F[6 * e.b + 1] -= half
+      if (e.simple) continue
       const m = (e.w * e.L * e.L) / 12
       const my = -m * e.down[2]
       const mz = m * e.down[1]
@@ -360,6 +363,13 @@ export class FrameSolver {
     const qy = e.w * e.down[1]
     const qz = e.w * e.down[2]
     const L = e.L
+    if (e.simple) {
+      out.N = (fe[6] - fe[0]) / 2
+      out.Mz = Math.abs((qy * L * L) / 8)
+      out.My = Math.abs((qz * L * L) / 8)
+      out.V = (e.w * L) / 2
+      return
+    }
     if (e.w !== 0) {
       const qx = e.w * e.down[0]
       fe[0] -= (qx * L) / 2, fe[6] -= (qx * L) / 2

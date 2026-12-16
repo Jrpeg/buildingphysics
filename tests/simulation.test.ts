@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it } from 'vitest'
 import { PRESETS } from '../src/presets'
-import { DEFAULT_SPEC, FLOOR_LOAD, G0, type BuildingSpec } from '../src/sim/building'
+import { DEFAULT_SPEC, G0, type BuildingSpec } from '../src/sim/building'
 import { initPhysics, Simulation } from '../src/sim/simulation'
 
 beforeAll(() => initPhysics())
@@ -28,7 +28,7 @@ describe('tower', () => {
       sim.frame.forces(i, f)
       total -= f.N
     })
-    const floors = FLOOR_LOAD * 18 * 18 * 10
+    const floors = 6000 * 18 * 18 * 10
     const steel = sim.b.members.reduce((s, m) => s + m.A * m.L * 7850 * G0, 0)
     expect(total).toBeGreaterThan(floors)
     expect(Math.abs(total / (floors + steel) - 1)).toBeLessThan(0.02)
@@ -58,7 +58,7 @@ describe('tower', () => {
   it('debris lying on a floor pushes the frame down, not up', () => {
     const sim = new Simulation(spec({ storeys: 2 }))
     const before = sim.frame.u.slice()
-    sim.spawnBall([3, 9, 3], 3000, [0, 0, 0])
+    sim.spawnBall([3, 7.95, 3], 3000, [0, 0, 0])
     play(sim, 3)
     const ball = sim.ballViews()[0]
     expect(ball.pos[1]).toBeGreaterThan(7)

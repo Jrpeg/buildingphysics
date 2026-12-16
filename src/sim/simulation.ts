@@ -6,9 +6,10 @@
  */
 import RAPIER from '@dimforge/rapier3d-compat'
 import { hazardByType, type HazardInstance, type Vec3 } from '../hazards'
-import { buildBuilding, DIAPHRAGM, FLOOR_LOAD, G0, SLAB_T, STEEL, type Building, type BuildingSpec } from './building'
-import { breakEnergy, breakForce, checkMember, heatStiffness, type Check } from './capacity'
+import { buildBuilding, DIAPHRAGM_AREA, G0, SLAB_T, type Building, type BuildingSpec } from './building'
+import { breakEnergy, breakForce, checkMember, type Check } from './capacity'
 import { FrameSolver, type MemberForces } from './frame'
+import { FLOORS, lookup, type Floor } from './materials'
 import { GONE, MOVING, STANDING } from './simulation-state'
 
 export const DT = 1 / 60
@@ -16,8 +17,6 @@ const SUBSTEPS = 2
 /** Rayleigh damping, about 3% across the tower's main sway modes. */
 const ALPHA = 0.14
 const ETA = 0.002
-const SLAB_ENERGY = 6e4
-const SLAB_FORCE = 8e5
 /** Detached chunks with more parts than this fall through loose rubble rather than balancing on it. */
 const BIG = 40
 const MAX_LOOSE = 1200
@@ -122,6 +121,7 @@ export class Simulation {
   private readonly rand = random(7)
   private readonly active: { h: HazardInstance; t: number; live: boolean }[] = []
   private readonly k: number
+  private readonly floor: Floor
   private topologyDirty = false
   private readonly mf: MemberForces = { N: 0, My: 0, Mz: 0, V: 0 }
   private readonly check: Check = { util: 0, mode: 'Crushed' }
@@ -132,6 +132,7 @@ export class Simulation {
     const N = b.nodeFixed.length
     const M = b.members.length
     this.k = spec.strength
+    this.floor = FLOORS[spec.floors]
     this.state = new Uint8Array(P)
     this.util = new Float32Array(P)
     this.damage = new Float32Array(P)
@@ -149,19 +150,18 @@ export class Simulation {
     const frame = (this.frame = new FrameSolver(b.nodePos, b.nodeFixed))
     for (let i = 0; i < N; i++) this.beamsAtNode.push([[], []])
     b.members.forEach((m, i) => {
-      frame.addElement(m.a, m.b, STEEL.E, STEEL.G, m, m.kind === 'brace')
+      frame.addElement(m.a, m.b, m.mat.E, m.mat.G, m, m.kind === 'brace' || m.simple, m.ref, m.simple)
       if (m.kind === 'column') this.columnAbove[m.a] = i
       if (m.kind === 'beam') {
-        const axis = Math.abs(b.nodePos[3 * m.a] - b.nodePos[3 * m.b]) > 0.1 ? 0 : 1
-        this.beamsAtNode[m.a][axis].push(i)
-        this.beamsAtNode[m.b][axis].push(i)
+        this.beamsAtNode[m.a][m.axis].push(i)
+        this.beamsAtNode[m.b][m.axis].push(i)
       }
     })
-    const strut = { A: DIAPHRAGM.A, Iy: 0, Iz: 0, J: 0 }
+    const strut = { A: DIAPHRAGM_AREA, Iy: 0, Iz: 0, J: 0 }
     for (const p of b.panels)
       this.panelElems.push([
-        frame.addElement(p.nodes[0], p.nodes[3], DIAPHRAGM.E, 0, strut, true),
-        frame.addElement(p.nodes[1], p.nodes[2], DIAPHRAGM.E, 0, strut, true),
+        frame.addElement(p.nodes[0], p.nodes[3], this.floor.E, 0, strut, true),
+        frame.addElement(p.nodes[1], p.nodes[2], this.floor.E, 0, strut, true),
       ])
     frame.finalize()
     this.refreshLoads()
@@ -217,18 +217,14 @@ export class Simulation {
 
   /** Wind pressure on the faces square to the wind, following a power-law height profile. */
   applyWind(speed: number, dx: number, dz: number): void {
-    const { nx, nz, bay, storeyH, storeys } = this.b.spec
-    const per = this.b.perFloor
-    const edge = (i: number, c: number) => i === 0 || i === c - 1
-    for (let n = 0; n < per * storeys; n++) {
+    const { nodePos, windArea } = this.b
+    for (let n = 0; n < this.nodeAlive.length; n++) {
       if (!this.nodeAlive[n]) continue
-      const ix = (n % per) % nx
-      const iz = Math.floor((n % per) / nx)
-      const v = speed * (Math.max(this.b.nodePos[3 * n + 1], 5) / 10) ** 0.14
+      const v = speed * (Math.max(nodePos[3 * n + 1], 5) / 10) ** 0.14
       // Pressure in front and suction behind add up to a drag coefficient of 1.3.
-      const q = 0.5 * 1.2 * v * v * 0.65 * storeyH * bay
-      if (edge(ix, nx)) this.live[6 * n] += q * dx * Math.abs(dx) * (edge(iz, nz) ? 0.5 : 1)
-      if (edge(iz, nz)) this.live[6 * n + 2] += q * dz * Math.abs(dz) * (edge(ix, nx) ? 0.5 : 1)
+      const q = 0.5 * 1.2 * v * v * 0.65
+      this.live[6 * n] += q * windArea[2 * n] * dx * Math.abs(dx)
+      this.live[6 * n + 2] += q * windArea[2 * n + 1] * dz * Math.abs(dz)
     }
   }
 
@@ -236,7 +232,7 @@ export class Simulation {
     this.b.members.forEach((m, i) => {
       if (m.storey !== storey || !this.frame.elements[i].alive || this.temp[i] >= T) return
       this.temp[i] = T
-      const s = heatStiffness(T)
+      const s = lookup(m.mat.hotStiffness, T)
       // Re-solving the matrix is costly, so follow stiffness in steps.
       if (Math.abs(s - this.frame.elements[i].scale) > 0.05) this.frame.setScale(i, s)
     })
@@ -273,7 +269,7 @@ export class Simulation {
     this.b.parts.forEach((p, i) => {
       if (this.state[i] !== STANDING) return
       const d = p.pos.map((c, k) => c - at[k]) as Vec3
-      const gap = Math.hypot(...d.map((c, k) => Math.max(0, Math.abs(c) - p.size[k] / 2)))
+      const gap = Math.hypot(...d.map((c, k) => Math.max(0, Math.abs(c) - p.extent[k] / 2)))
       const imp = perArea(gap)
       if (p.kind === 'glass') {
         if (imp > 250) this.shatter(i)
@@ -282,7 +278,8 @@ export class Simulation {
       if (imp < 100) return
       const dist = Math.hypot(...d) || 1
       const dir = d.map((c) => c / dist) as Vec3
-      const area = p.size[1] * p.size[2] * Math.abs(dir[0]) + p.size[0] * p.size[2] * Math.abs(dir[1]) + p.size[0] * p.size[1] * Math.abs(dir[2])
+      const e = p.extent
+      const area = e[1] * e[2] * Math.abs(dir[0]) + e[0] * e[2] * Math.abs(dir[1]) + e[0] * e[1] * Math.abs(dir[2])
       const I = imp * area
       const energy = (I * I) / (2 * p.mass)
       const limit = this.energyLimit(i)
@@ -380,7 +377,10 @@ export class Simulation {
         const drift = Math.hypot(u[6 * m.b] - u[6 * m.a], u[6 * m.b + 2] - u[6 * m.a + 2]) / m.L
         if (drift > 0.1) ut = Math.max(ut, 1.01)
       }
-      if (m.kind === 'beam' && Math.abs(u[6 * m.a + 1] - u[6 * m.b + 1]) > 0.2 * m.L) ut = Math.max(ut, 1.01)
+      if (m.kind !== 'column' && Math.hypot(u[6 * m.a] - u[6 * m.b], u[6 * m.a + 1] - u[6 * m.b + 1], u[6 * m.a + 2] - u[6 * m.b + 2]) > 0.15 * m.L) {
+        ut = Math.max(ut, 1.01)
+        this.modes[i] = 'Lost its support'
+      }
       this.util[part] = ut
       if (ut > this.maxUtil) this.maxUtil = ut
     }
@@ -400,13 +400,17 @@ export class Simulation {
 
   private energyLimit(i: number): number {
     const p = this.b.parts[i]
-    const E = p.kind === 'slab' ? SLAB_ENERGY : p.kind === 'glass' ? 500 : breakEnergy(this.b.members[p.owner], this.k)
+    let E = 500
+    if (p.kind === 'slab') E = this.floor.energy * (this.b.panels[p.owner].area / 36)
+    else if (p.kind === 'roof') E = 2e4
+    else if (p.kind !== 'glass') E = breakEnergy(this.b.members[p.owner], this.k)
     return E * (1 - this.damage[i])
   }
 
   private forceLimit(i: number): number {
     const p = this.b.parts[i]
-    if (p.kind === 'slab') return SLAB_FORCE
+    if (p.kind === 'slab') return this.floor.force
+    if (p.kind === 'roof') return 2e5
     return p.kind === 'glass' ? 1e3 : breakForce(this.b.members[p.owner], this.k) * (1 - this.damage[i])
   }
 
@@ -435,14 +439,14 @@ export class Simulation {
     this.util[i] = 0
     this.topologyDirty = true
     if (p.kind === 'slab') for (const e of this.panelElems[p.owner]) this.frame.removeElement(e)
-    else if (p.kind !== 'glass') this.frame.removeElement(p.owner)
+    else if (p.kind !== 'glass' && p.kind !== 'roof') this.frame.removeElement(p.owner)
   }
 
   private breakStanding(i: number, cause: string, vel?: Vec3): void {
     if (this.state[i] !== STANDING) return
     const p = this.b.parts[i]
     if (p.kind === 'glass') return this.shatter(i)
-    if (p.kind !== 'slab') this.record(p.label, cause)
+    if (p.kind !== 'slab' && p.kind !== 'roof') this.record(p.label, cause)
     const v = vel ?? this.nodeVelocity(p.nodes)
     this.detach(i)
     this.spawn([i], v, [0, 0, 0], null)
@@ -473,7 +477,7 @@ export class Simulation {
 
   // ---- What is still connected to what -----------------------------------
 
-  /** Group parts into connected clusters. A slab needs two of its beams; glass needs its beam. */
+  /** Group parts into connected clusters. A slab needs two of its beams; glass and roofs need theirs. */
   private clusters(parts: number[]): { found: Map<number, number[]>; loose: number[]; find: (n: number) => number } {
     const { b } = this
     const parent = new Map<number, number>()
@@ -490,7 +494,7 @@ export class Simulation {
     const have = new Set<number>()
     for (const i of parts) {
       const p = b.parts[i]
-      if (p.kind === 'slab' || p.kind === 'glass') continue
+      if (p.kind === 'slab' || p.kind === 'glass' || p.kind === 'roof') continue
       have.add(p.owner)
       for (const n of p.nodes) if (!parent.has(n)) parent.set(n, n)
       parent.set(find(p.nodes[0]), find(p.nodes[1]))
@@ -503,7 +507,7 @@ export class Simulation {
       if (p.kind === 'slab') {
         const roots = b.panels[p.owner].beams.filter((m) => have.has(m)).map((m) => find(b.members[m].a))
         if (roots.length >= 2 && roots.every((r) => r === roots[0])) root = roots[0]
-      } else if (p.kind !== 'glass' || have.has(p.owner)) root = find(p.nodes[0])
+      } else if ((p.kind !== 'glass' && p.kind !== 'roof') || have.has(p.owner)) root = find(p.nodes[0])
       const list = found.get(root)
       if (root < 0) loose.push(i)
       else if (list) list.push(i)
@@ -586,12 +590,16 @@ export class Simulation {
     const line = new Float64Array(b.members.length)
     b.panels.forEach((p, i) => {
       const left = b.panelParts[i].filter((q) => this.state[q] === STANDING).length
-      if (left) for (const m of p.beams) line[m] += (left * FLOOR_LOAD * b.spec.bay) / 16
+      const share = (left * this.floor.load * b.spec.floorsPer * p.area) / 16
+      if (left) for (const m of p.beams) line[m] += share / b.members[m].L
+    })
+    b.parts.forEach((p, i) => {
+      if (p.kind === 'roof' && this.state[i] === STANDING) line[p.owner] += (p.mass * G0) / b.members[p.owner].L
     })
     const weight = new Float64Array(this.nodeAlive.length)
     b.members.forEach((m, i) => {
       const e = frame.elements[i]
-      const own = e.alive ? m.A * STEEL.rho * G0 : 0
+      const own = e.alive ? m.A * m.mat.rho * G0 : 0
       const half = ((own + line[i]) * m.L) / 2
       const onBeam = m.kind === 'beam' && e.alive
       if (onBeam) e.w = own + line[i]
@@ -607,13 +615,13 @@ export class Simulation {
   /** A column that has lost the beams holding it sideways buckles over a longer length. */
   private refreshLengths(): void {
     const { b, frame, columnAbove } = this
-    const braced = (n: number) => b.nodeFixed[n] || this.beamsAtNode[n].every((axis) => axis.some((m) => frame.elements[m].alive))
+    const braced = (n: number) => b.nodeFixed[n] || this.beamsAtNode[n].every((axis) => !axis.length || axis.some((m) => frame.elements[m].alive))
     for (const start of columnAbove) {
       if (start < 0 || !frame.elements[start].alive) continue
       // Only start from the foot of an unbraced run.
       const foot = b.members[start].a
-      const below = foot + b.perFloor
-      const under = below < columnAbove.length ? columnAbove[below] : -1
+      const below = b.nodeBelow[foot]
+      const under = below >= 0 ? columnAbove[below] : -1
       if (under >= 0 && frame.elements[under].alive && !braced(foot)) continue
       const run = [start]
       let L = b.members[start].L
@@ -718,7 +726,7 @@ export class Simulation {
       const p = this.b.parts[i]
       const pos = this.worldPos(i)
       const v = this.velocityAt(body, pos)
-      if (p.kind !== 'slab' && p.kind !== 'glass') this.record(p.label, 'Crushed in collapse')
+      if (p.kind === 'column' || p.kind === 'beam' || p.kind === 'brace') this.record(p.label, 'Crushed in collapse')
       this.effects.push({ type: 'dust', pos, size: p.kind === 'slab' ? 2.5 : 1 })
       if (crush) {
         // Crushed material is squeezed outwards from under the block.
@@ -735,8 +743,9 @@ export class Simulation {
         const t = made.rb.translation()
         made.rb.setTranslation({ x: t.x, y: t.y + 0.3 - pos[1], z: t.z }, true)
       }
-      // Concrete under a falling block is often ground to dust.
-      if (made && crush && p.kind === 'slab' && this.rand() < 0.3) this.removeBody(made)
+      // Concrete and masonry under a falling block are often ground to dust.
+      const crumbles = p.kind === 'slab' ? this.b.spec.floors === 'concrete' : p.kind !== 'glass' && p.kind !== 'roof' && this.b.members[p.owner].mat.brittle
+      if (made && crush && crumbles && this.rand() < 0.3) this.removeBody(made)
     }
     body.parts = body.parts.filter((i) => this.partBody[i] === body)
     this.split(body)
@@ -867,7 +876,7 @@ export class Simulation {
       const p = this.b.parts[i]
       const q = body.rb.rotation()
       // Half-height of the rotated box.
-      const reach = p.size.reduce((h, s, k) => h + Math.abs(rotate(q, [k === 0 ? s / 2 : 0, k === 1 ? s / 2 : 0, k === 2 ? s / 2 : 0])[1]), 0)
+      const reach = p.extent.reduce((h, s, k) => h + Math.abs(rotate(q, [k === 0 ? s / 2 : 0, k === 1 ? s / 2 : 0, k === 2 ? s / 2 : 0])[1]), 0)
       if (this.worldPos(i)[1] - reach > 0.05) continue
       set.add(i)
       spent.set(body, (spent.get(body) ?? 0) + this.energyLimit(i))
@@ -881,12 +890,12 @@ export class Simulation {
       const p = this.b.parts[i]
       // Panes crack once their storey leans about 1 in 40.
       const n = p.nodes[0]
-      const below = n + this.b.perFloor
+      const below = this.b.nodeBelow[n]
       let hit = Math.hypot(u[6 * n] - u[6 * below], u[6 * n + 2] - u[6 * below + 2]) > this.b.spec.storeyH / 40
       for (const { body, r } of this.balls) {
         const c = arr(body.rb.translation())
         const reach = r + Math.hypot(...arr(body.rb.linvel())) * DT
-        if (Math.hypot(...c.map((x, k) => Math.max(0, Math.abs(x - p.pos[k]) - p.size[k] / 2))) < reach) hit = true
+        if (Math.hypot(...c.map((x, k) => Math.max(0, Math.abs(x - p.pos[k]) - p.extent[k] / 2))) < reach) hit = true
       }
       if (hit) this.shatter(i)
     }
@@ -948,7 +957,7 @@ export class Simulation {
             if (p.kind === 'slab') rot[c] += u[6 * n + 3 + c] * k
           }
         if (p.kind === 'glass') {
-          const below = p.nodes[0] + b.perFloor
+          const below = b.nodeBelow[p.nodes[0]]
           for (let c = 0; c < 3; c++) d[c] = (d[c] + u[6 * below + c] * exaggerate) / 2
         } else if (p.kind !== 'slab') {
           // Turn the member to follow its ends: rotation = axis × relative movement / length.

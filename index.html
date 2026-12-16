@@ -15,6 +15,11 @@
         <h1>Building Physics</h1>
         <p>Pick a way to break the tower, then run it.</p>
       </header>
+      <details id="gallery">
+        <summary><span id="current"></span></summary>
+        <ul id="templates" class="list picks"></ul>
+      </details>
+      <p id="about"></p>
       <section>
         <h2>Hazards</h2>
         <div id="tools" class="tools"></div>
@@ -30,7 +35,7 @@
           <input id="savename" maxlength="40" placeholder="Name" aria-label="Scenario name" required />
           <button>Save</button>
         </form>
-        <ul id="presets" class="list"></ul>
+        <ul id="presets" class="list picks"></ul>
       </section>
     </aside>
 
@@ -45,7 +50,7 @@
         <ol id="log" class="log"></ol>
       </section>
       <details id="building">
-        <summary>Building</summary>
+        <summary>Building settings</summary>
         <div id="spec"></div>
       </details>
     </aside>

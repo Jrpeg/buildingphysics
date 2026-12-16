@@ -3,12 +3,11 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
 import type { HazardInstance, Vec3 } from '../hazards'
 import type { FrameMessage } from '../protocol'
-import { KINDS, type Building, type PartKind } from '../sim/building'
+import { KINDS, SLAB_T, type Building, type PartKind } from '../sim/building'
 import { GONE } from '../sim/simulation-state'
 import { Particles } from './particles'
 
 const SKY = 0xc3ced4
-const COLORS: Record<PartKind, number> = { column: 0x59636b, beam: 0x8a4b36, brace: 0xc7852f, slab: 0xb4b1a9, glass: 0x6fa3b0 }
 
 /** Member load as a share of capacity, from calm to failing. */
 const STOPS: [number, THREE.Color][] = [
@@ -114,8 +113,8 @@ export class View {
       if (!parts.length) continue
       const glass = kind === 'glass'
       const mat = new THREE.MeshStandardMaterial({
-        roughness: glass ? 0.12 : kind === 'slab' ? 0.95 : 0.6,
-        metalness: glass ? 0.7 : kind === 'slab' ? 0 : 0.35,
+        roughness: glass ? 0.12 : kind === 'slab' ? 0.95 : 0.75,
+        metalness: glass ? 0.7 : kind === 'slab' ? 0 : 0.12,
         transparent: glass,
         depthWrite: !glass,
         envMapIntensity: glass ? 2.4 : 1,
@@ -127,7 +126,7 @@ export class View {
       // Instances move every frame, so give picking a sphere that always contains them.
       mesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 2000)
       mesh.renderOrder = glass ? 2 : 0
-      parts.forEach((_, k) => mesh.setColorAt(k, tint.setHex(COLORS[kind])))
+      parts.forEach((i, k) => mesh.setColorAt(k, tint.setHex(b.parts[i].color)))
       this.scene.add(mesh)
       this.meshes.set(kind, { mesh, parts })
     }
@@ -139,6 +138,10 @@ export class View {
     const s = reach * 0.8 + 20
     Object.assign(cam, { left: -s, right: s, top: s, bottom: -s, near: 1, far: reach * 4 + 100 })
     cam.updateProjectionMatrix()
+    this.controls.maxDistance = Math.max(420, reach * 3)
+    const fog = this.scene.fog as THREE.Fog
+    fog.near = Math.max(220, reach * 2)
+    fog.far = Math.max(620, reach * 5)
     if (frameCamera) {
       const d = Math.max(45, reach * 1.75)
       this.controls.target.set(0, b.height * 0.43, 0)
@@ -156,11 +159,12 @@ export class View {
       o.geometry?.dispose()
       ;(o.material as THREE.Material)?.dispose()
     }
-    const plinth = new THREE.Mesh(new THREE.BoxGeometry(b.width + 3, 0.16, b.depth + 3), new THREE.MeshStandardMaterial({ color: 0xaaa8a0, roughness: 1 }))
-    plinth.position.y = 0.08
+    const plinth = new THREE.Mesh(new THREE.BoxGeometry(b.width + 3, SLAB_T, b.depth + 3), new THREE.MeshStandardMaterial({ color: 0xaaa8a0, roughness: 1 }))
+    plinth.position.y = SLAB_T / 2
     plinth.receiveShadow = true
     this.site.add(plinth)
-    const { nx, nz, bay } = b.spec
+    const { nx, nz } = b.spec
+    const scale = Math.max(1, b.width / 40)
     const pts: number[] = []
     const label = (text: string, x: number, z: number) => {
       const c = document.createElement('canvas')
@@ -177,20 +181,32 @@ export class View {
       g.fillText(text, 48, 51)
       const t = new THREE.CanvasTexture(c)
       t.colorSpace = THREE.SRGBColorSpace
-      const m = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 2.6), new THREE.MeshBasicMaterial({ map: t, transparent: true }))
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(2.6 * scale, 2.6 * scale), new THREE.MeshBasicMaterial({ map: t, transparent: true }))
       m.rotation.x = -Math.PI / 2
       m.position.set(x, 0.06, z)
       this.site.add(m)
     }
-    for (let i = 0; i < nx; i++) {
-      const x = i * bay - b.width / 2
-      pts.push(x, 0.05, b.depth / 2 + 1.5, x, 0.05, b.depth / 2 + 6)
-      label(String.fromCharCode(65 + i), x, b.depth / 2 + 7.3)
+    const foot = (ix: number, iz: number) => {
+      const m = b.columnAt(1, ix, iz)
+      return m < 0 ? null : 3 * b.members[m].a
     }
-    for (let i = 0; i < nz; i++) {
-      const z = i * bay - b.depth / 2
-      pts.push(b.width / 2 + 1.5, 0.05, z, b.width / 2 + 6, 0.05, z)
-      label(String(i + 1), b.width / 2 + 7.3, z)
+    const near = 1.5
+    const far = 1.5 + 4.5 * scale
+    // A round tower has no straight grid lines to label.
+    for (let i = 0; i < nx && b.spec.shape !== 'ring'; i++) {
+      const n = foot(i, nz - 1)
+      if (n === null) continue
+      const x = b.nodePos[n]
+      pts.push(x, 0.05, b.depth / 2 + near, x, 0.05, b.depth / 2 + far)
+      // On a wedge the nose is too narrow for every letter.
+      if (b.spec.shape !== 'wedge' || i === 0) label(String.fromCharCode(65 + i), x, b.depth / 2 + far + 1.3 * scale)
+    }
+    for (let i = 0; i < nz && b.spec.shape !== 'ring'; i++) {
+      const n = foot(nx - 1, i)
+      if (n === null) continue
+      const z = b.nodePos[n + 2]
+      pts.push(b.width / 2 + near, 0.05, z, b.width / 2 + far, 0.05, z)
+      label(String(i + 1), b.width / 2 + far + 1.3 * scale, z)
     }
     const g = new THREE.BufferGeometry()
     g.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3))
@@ -266,14 +282,14 @@ export class View {
         mat.opacity = this.glassDim ? 0.12 : 0.62
         mesh.castShadow = !this.glassDim
       }
-      if (kind === 'slab' && mat.transparent !== this.stress) {
+      if ((kind === 'slab' || kind === 'roof') && mat.transparent !== this.stress) {
         mat.transparent = this.stress
         mat.opacity = this.stress ? 0.22 : 1
         mat.depthWrite = !this.stress
         mat.needsUpdate = true
       }
-      if (kind === 'glass' || kind === 'slab') continue
-      parts.forEach((i, k) => mesh.setColorAt(k, this.stress && f ? (f.state[i] === 0 ? loadColor(f.util[i]) : tint.setHex(0x5b5f62)) : tint.setHex(COLORS[kind])))
+      if (kind === 'glass' || kind === 'slab' || kind === 'roof') continue
+      parts.forEach((i, k) => mesh.setColorAt(k, this.stress && f ? (f.state[i] === 0 ? loadColor(f.util[i]) : tint.setHex(0x5b5f62)) : tint.setHex(b.parts[i].color)))
       mesh.instanceColor!.needsUpdate = true
     }
   }

@@ -17,7 +17,9 @@ npm run build   # type-check and build to dist/
 
 - `src/sim/frame.ts`: 3D frame solver. Finds the force in every column and beam, stepping through time.
 - `src/sim/capacity.ts`: how much a member can carry, including buckling and heat.
-- `src/sim/building.ts`: generates the tower and sizes its columns.
+- `src/sim/building.ts`: generates the tower and sizes its members for their materials.
+- `src/sim/layouts.ts`: tower shapes, such as the wedge, pagoda and lattice.
+- `src/sim/materials.ts`: strength, weight, toughness and heat behaviour of each material.
 - `src/sim/simulation.ts`: joins the frame solver to Rapier, which moves anything that has broken loose. Impacts feed back as loads.
 - `src/worker.ts`: runs all of that off the main thread.
 - `src/ui/`, `src/main.ts`: drawing and controls.
@@ -26,7 +28,15 @@ npm run build   # type-check and build to dist/
 
 Write a module in `src/hazards/` that exports a `HazardDef`, then list it in `src/hazards/index.ts`. Its controls are generated from `params`.
 
+## Add a building or material
+
+Add a building to `src/templates.ts` or a material to `src/sim/materials.ts`. Both appear in the page by themselves.
+
 ## Known simplifications
+
+- The famous buildings copy the real ones' size, shape and main material, not their actual framing.
+- Material strengths are rounded typical values.
+- In brick, stone and plain concrete, beams rest on their supports rather than being fixed to them.
 
 - Members are elastic until they break. An allowance for plastic bending is built into their capacity.
 - Joints are as strong as the members they connect.

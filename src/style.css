@@ -19,7 +19,7 @@ body, button, input, select { font: 400 15px/1.35 'Barlow Semi Condensed', sans-
 #left { left: 12px; }
 #right { right: 12px; width: 248px; display: flex; flex-direction: column; overflow: hidden; }
 .panel section, .panel header, .panel details { padding: 12px 14px; }
-.panel section + section, header + section, .panel details { border-top: 1px solid var(--line); }
+.panel section + section, #about + section, .panel details { border-top: 1px solid var(--line); }
 h1 { margin: 0; font-size: 22px; font-weight: 600; line-height: 1.1; }
 header p { margin: 4px 0 0; color: var(--soft); }
 h2, summary { margin: 0 0 8px; font-size: 15px; font-weight: 600; display: flex; justify-content: space-between; align-items: baseline; }
@@ -51,9 +51,9 @@ button.wide { width: 100%; }
 .list li { display: flex; gap: 6px; align-items: baseline; justify-content: space-between; padding: 3px 0; }
 .list li.empty { color: var(--soft); }
 .list small { color: var(--soft); font-size: 13.5px; display: block; }
-#presets li { padding: 0; }
-#presets .load { flex: 1; text-align: left; background: none; border: 0; padding: 5px 6px; margin: 0 -6px; border-radius: 3px; }
-#presets .load:hover { background: var(--ink-2); }
+.picks li { padding: 0; }
+.picks .load { flex: 1; text-align: left; background: none; border: 0; padding: 5px 6px; margin: 0 -6px; border-radius: 3px; }
+.picks .load:hover { background: var(--ink-2); }
 #saveform { display: flex; gap: 5px; margin-bottom: 8px; }
 #saveform[hidden] { display: none; }
 #saveform input { flex: 1; min-width: 0; }
@@ -71,7 +71,18 @@ button.wide { width: 100%; }
 .log time { color: var(--soft); font-variant-numeric: tabular-nums; }
 .log small { display: block; color: var(--soft); font-size: 13.5px; }
 .log .empty { display: block; color: var(--soft); }
-details[open] { max-height: 60%; overflow-y: auto; }
+#building[open] { flex: 0 1 auto; max-height: 72%; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+#left details { max-height: none; }
+#gallery summary span { font-weight: 600; }
+#gallery summary small { display: block; font-weight: 400; font-size: 13.5px; color: var(--soft); }
+#gallery summary::after { content: 'Change'; color: var(--soft); font-weight: 400; text-decoration: underline; text-underline-offset: 2px; }
+#gallery[open] summary::after { content: 'Close'; }
+#templates { margin-top: 8px; }
+#about { margin: -4px 0 0; padding: 0 14px 12px; color: var(--soft); }
+#templates [aria-current='true'] { background: var(--ink-2); }
+.pick { display: grid; grid-template-columns: 64px 1fr; gap: 2px 8px; align-items: center; margin-bottom: 9px; }
+.pick select { min-width: 0; width: 100%; padding: 5px 6px; }
+.pick small { grid-column: 1 / -1; color: var(--soft); font-size: 13.5px; }
 summary { cursor: pointer; margin: 0; }
 #spec { padding-top: 10px; }
 

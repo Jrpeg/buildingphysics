@@ -1,6 +1,10 @@
-/** Generates a steel-framed tower: the structural frame and the boxes that represent it. */
+/** Generates a tower: the structural frame, sized for its materials, and the boxes that represent it. */
+import { bucklingStress } from './capacity'
+import { makeLayout, type ShapeId } from './layouts'
+import { FLOORS, MATERIALS, type FloorId, type Material, type MaterialId } from './materials'
 
 export interface BuildingSpec {
+  shape: ShapeId
   storeys: number
   /** Columns along each plan direction. */
   nx: number
@@ -10,40 +14,62 @@ export interface BuildingSpec {
   /** Multiplies member capacity: below 1 is under-designed. */
   strength: number
   bracing: boolean
+  /** Built this far out of plumb, degrees. */
+  lean: number
+  columns: MaterialId
+  beams: MaterialId
+  floors: FloorId
+  /** Real floors represented by each modelled storey. */
+  floorsPer: number
+  /** Thickness of outer masonry piers at the bottom and top, m. Zero for a plain frame. */
+  wall: [number, number]
+  /** Smallest column, m. */
+  minColumn: number
 }
 
 export const DEFAULT_SPEC: BuildingSpec = {
-  storeys: 20, nx: 4, nz: 4, bay: 6, storeyH: 3.6, strength: 1, bracing: false,
+  shape: 'box', storeys: 20, nx: 4, nz: 4, bay: 6, storeyH: 3.6, strength: 1, bracing: false, lean: 0,
+  columns: 'steel', beams: 'steel', floors: 'concrete', floorsPer: 1, wall: [0, 0], minColumn: 0.24,
 }
 
-export const STEEL = { E: 200e9, G: 77e9, fy: 355e6, rho: 7850 }
-const CONCRETE_E = 30e9
 export const G0 = 9.81
 export const SLAB_T = 0.16
-/** Floor load in Pa: slab, finishes and contents. */
-export const FLOOR_LOAD = 6000
 
 export type MemberKind = 'column' | 'beam' | 'brace'
-export type PartKind = MemberKind | 'slab' | 'glass'
-export const KINDS: PartKind[] = ['column', 'beam', 'brace', 'slab', 'glass']
+export type PartKind = MemberKind | 'slab' | 'glass' | 'roof'
+export const KINDS: PartKind[] = ['column', 'beam', 'brace', 'slab', 'glass', 'roof']
 
-export interface Member {
-  kind: MemberKind
-  a: number
-  b: number
-  storey: number
+type Vec3 = [number, number, number]
+type Quat = [number, number, number, number]
+
+/** Cross-section: local y is `depth`, local z is `width`. */
+interface Section {
   A: number
   Iy: number
   Iz: number
   J: number
-  /** Plastic section moduli. */
+  /** Section moduli: plastic for metals, elastic for solid sections. */
   Zy: number
   Zz: number
   /** Smallest radius of gyration. */
   r: number
-  L: number
   depth: number
   width: number
+}
+
+export interface Member extends Section {
+  kind: MemberKind
+  mat: Material
+  a: number
+  b: number
+  storey: number
+  L: number
+  /** Direction the local y axis points towards. */
+  ref: Vec3
+  /** Grid direction, for beams. */
+  axis: 0 | 1
+  /** Beam that only rests on its supports, as in masonry. */
+  simple: boolean
   label: string
 }
 
@@ -51,28 +77,36 @@ export interface Panel {
   nodes: [number, number, number, number]
   beams: number[]
   storey: number
+  area: number
   label: string
 }
 
-/** One visible, collidable box. Members, slab quarters and glass panes each get one. */
+/** One visible, collidable box. Members, slab quarters, glass panes and roof pieces each get one. */
 export interface Part {
   kind: PartKind
-  /** Member index, panel index, or for glass the beam it hangs from. */
+  /** Member index, panel index, or for glass and roofs the beam that holds it. */
   owner: number
-  size: [number, number, number]
-  pos: [number, number, number]
-  quat: [number, number, number, number]
+  /** Box dimensions along its own axes. */
+  size: Vec3
+  /** Dimensions of the upright box that encloses it. */
+  extent: Vec3
+  pos: Vec3
+  quat: Quat
   mass: number
   storey: number
   nodes: number[]
+  color: number
   label: string
 }
 
 export interface Building {
   spec: BuildingSpec
-  perFloor: number
   nodePos: Float64Array
   nodeFixed: boolean[]
+  /** Node directly beneath each node, or -1. */
+  nodeBelow: Int32Array
+  /** Façade area each node catches wind on, facing x and facing z. */
+  windArea: Float64Array
   members: Member[]
   panels: Panel[]
   parts: Part[]
@@ -80,157 +114,404 @@ export interface Building {
   memberPart: number[]
   /** Part indices of each panel's quarters. */
   panelParts: number[][]
+  /** Columns in plan, for choosing targets. */
+  columnAt(storey: number, ix: number, iz: number): number
   width: number
   depth: number
   height: number
 }
 
-/** Nodes are numbered from the roof down; see frame.ts for why. */
-export function nodeId(s: BuildingSpec, floor: number, ix: number, iz: number): number {
-  return (s.storeys - floor) * s.nx * s.nz + iz * s.nx + ix
+const sub = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+const cross = (a: Vec3, b: Vec3): Vec3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+const norm = (a: Vec3): Vec3 => {
+  const l = Math.hypot(...a) || 1
+  return [a[0] / l, a[1] / l, a[2] / l]
+}
+const lerp = (a: Vec3, b: Vec3, t: number): Vec3 => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]
+
+/** Right-handed axes with x along `dir` and y as near to `ref` as it can be. */
+export function axes(dir: Vec3, ref: Vec3): [Vec3, Vec3, Vec3] {
+  const x = norm(dir)
+  const z = norm(cross(x, ref))
+  return [x, cross(z, x), z]
+}
+
+function toQuat([x, y, z]: [Vec3, Vec3, Vec3]): Quat {
+  const t = x[0] + y[1] + z[2]
+  let q: Quat
+  if (t > 0) q = [y[2] - z[1], z[0] - x[2], x[1] - y[0], 1 + t]
+  else if (x[0] > y[1] && x[0] > z[2]) q = [1 + x[0] - y[1] - z[2], x[1] + y[0], z[0] + x[2], y[2] - z[1]]
+  else if (y[1] > z[2]) q = [x[1] + y[0], 1 + y[1] - x[0] - z[2], y[2] + z[1], z[0] - x[2]]
+  else q = [z[0] + x[2], y[2] + z[1], 1 + z[2] - x[0] - y[1], x[1] - y[0]]
+  const l = Math.hypot(...q)
+  return [q[0] / l, q[1] / l, q[2] / l, q[3] / l]
+}
+
+const solid = (d: number, w: number): Section => ({
+  A: d * w, Iz: (w * d ** 3) / 12, Iy: (d * w ** 3) / 12, J: 0.2 * Math.max(d, w) * Math.min(d, w) ** 3,
+  Zz: (w * d * d) / 6, Zy: (d * w * w) / 6, r: 0.289 * Math.min(d, w), depth: d, width: w,
+})
+/** Square hollow section, walls a tenth of its width. */
+const hollow = (b: number): Section => ({
+  A: 0.36 * b * b, Iy: 0.0492 * b ** 4, Iz: 0.0492 * b ** 4, J: 0.073 * b ** 4, Zy: 0.122 * b ** 3, Zz: 0.122 * b ** 3, r: 0.37 * b, depth: b, width: b,
+})
+/** I-beam; k = 1 is 450 mm deep. */
+const iBeam = (k: number): Section => ({
+  A: 0.0095 * k * k, Iz: 3.2e-4 * k ** 4, Iy: 2e-5 * k ** 4, J: 6e-7 * k ** 4, Zz: 1.7e-3 * k ** 3, Zy: 3e-4 * k ** 3, r: 0.045 * k, depth: 0.45 * k, width: 0.2 * k,
+})
+
+/** Share of capacity the design uses under everyday load. */
+const DESIGN = 0.45
+
+/** Smallest beam that carries a line load comfortably, within what fits in the storey. */
+function designBeam(mat: Material, L: number, w: number, maxDepth: number, simple: boolean): Section {
+  let s: Section
+  for (let d = L / 13.5; ; d *= 1.08) {
+    s = mat.metal ? iBeam(d / 0.45) : solid(d, 0.55 * d)
+    const total = w + s.A * mat.rho * G0
+    const fits = (total * L * L) / (simple ? 8 : 10) <= DESIGN * mat.fb * s.Zz && (total * L) / 2 <= DESIGN * mat.fv * s.A
+    if (fits || d * 1.08 > maxDepth) return s
+  }
+}
+
+/** Smallest square column for an axial load, with some bending from the beams it holds. */
+function designColumn(mat: Material, N: number, M: number, H: number, min: number): number {
+  for (let b = min; ; b *= 1.04) {
+    const s = mat.metal ? hollow(b) : solid(b, b)
+    const squeeze = N / s.A / bucklingStress(H, s.r, mat.fc, mat.E)
+    const bend = M / s.Zz / mat.fb
+    // Metal joints shed bending as they yield; solid ones have to take it along with the load.
+    const ok = mat.metal ? squeeze <= DESIGN : squeeze + bend <= DESIGN
+    if (ok || b > 4) return b
+  }
 }
 
 export function buildBuilding(spec: BuildingSpec): Building {
-  const { storeys, nx, nz, bay, storeyH } = spec
-  const perFloor = nx * nz
-  const nNodes = perFloor * (storeys + 1)
-  const nodePos = new Float64Array(3 * nNodes)
-  const nodeFixed: boolean[] = new Array(nNodes).fill(false)
-  const width = (nx - 1) * bay
-  const depth = (nz - 1) * bay
-  for (let f = 0; f <= storeys; f++)
+  const { storeys, nx, nz, storeyH } = spec
+  const layout = makeLayout(spec)
+  const colMat = MATERIALS[spec.columns]
+  const beamMat = MATERIALS[spec.beams]
+  const floor = FLOORS[spec.floors]
+  const load = floor.load * spec.floorsPer
+  const tilt = Math.tan((spec.lean * Math.PI) / 180)
+
+  // Nodes are numbered from the roof down; see frame.ts for why.
+  const ids = new Map<number, number>()
+  const key = (f: number, ix: number, iz: number) => (f * 64 + iz) * 64 + ix
+  const at = (f: number, ix: number, iz: number) => (f < 0 || ix < 0 || iz < 0 || ix >= nx || iz >= nz ? -1 : (ids.get(key(f, ix, iz)) ?? -1))
+  const P: Vec3[] = []
+  const grid: [number, number, number][] = []
+  for (let f = storeys; f >= 0; f--)
     for (let iz = 0; iz < nz; iz++)
       for (let ix = 0; ix < nx; ix++) {
-        const n = nodeId(spec, f, ix, iz)
-        nodePos[3 * n] = ix * bay - width / 2
-        nodePos[3 * n + 1] = f * storeyH
-        nodePos[3 * n + 2] = iz * bay - depth / 2
-        nodeFixed[n] = f === 0
+        if (!layout.has(f, ix, iz)) continue
+        const [x, z] = layout.pos(f, ix, iz)
+        ids.set(key(f, ix, iz), P.length)
+        P.push([x + f * storeyH * tilt, f * storeyH, z])
+        grid.push([f, ix, iz])
       }
+  const N = P.length
+  const nodeBelow = new Int32Array(N).map((_, n) => at(grid[n][0] - 1, grid[n][1], grid[n][2]))
+  const outward = (n: number): Vec3 => {
+    const [f, ix, iz] = grid[n]
+    if (spec.shape === 'ring') return norm([P[n][0] - f * storeyH * tilt, 0, P[n][2]])
+    if (at(f, ix - 1, iz) < 0) return [-1, 0, 0]
+    if (at(f, ix + 1, iz) < 0) return [1, 0, 0]
+    return at(f, ix, iz - 1) < 0 ? [0, 0, -1] : [0, 0, 1]
+  }
+  const perimeter = (n: number) => {
+    const [f, ix, iz] = grid[n]
+    return spec.shape === 'ring' || [at(f, ix - 1, iz), at(f, ix + 1, iz), at(f, ix, iz - 1), at(f, ix, iz + 1)].some((x) => x < 0)
+  }
+  const corner = (n: number) => {
+    const [f, ix, iz] = grid[n]
+    return spec.shape !== 'ring' && (at(f, ix - 1, iz) < 0 || at(f, ix + 1, iz) < 0) && (at(f, ix, iz - 1) < 0 || at(f, ix, iz + 1) < 0)
+  }
+  // Masonry walls leave the middle of the building to metal columns.
+  const matAt = (n: number) => (spec.wall[0] > 0 && !perimeter(n) ? beamMat : colMat)
+  const name = (n: number) => `${String.fromCharCode(65 + grid[n][1])}${grid[n][2] + 1}`
 
   const members: Member[] = []
   const panels: Panel[] = []
   const parts: Part[] = []
   const memberPart: number[] = []
   const panelParts: number[][] = []
-  const grid = (ix: number, iz: number) => `${String.fromCharCode(65 + ix)}${iz + 1}`
-  const mid = (a: number, b: number): [number, number, number] => [
-    (nodePos[3 * a] + nodePos[3 * b]) / 2,
-    (nodePos[3 * a + 1] + nodePos[3 * b + 1]) / 2,
-    (nodePos[3 * a + 2] + nodePos[3 * b + 2]) / 2,
-  ]
+  const columns = new Map<number, number>()
 
-  const k = bay / 6
-  const beamD = 0.45 * k
-  const beamW = 0.2 * k
-  const beamSec = { A: 0.0095 * k * k, Iz: 3.2e-4 * k ** 4, Iy: 2e-5 * k ** 4, J: 6e-7 * k ** 4, Zz: 1.7e-3 * k ** 3, Zy: 3e-4 * k ** 3, r: 0.045 * k }
-
-  /**
-   * Square box columns sized so gravity uses about half their yield strength,
-   * stepping every three storeys as real towers do.
-   */
-  const columnWidth = (storey: number, ix: number, iz: number): number => {
-    const tier = storey - ((storey - 1) % 3)
-    const trib = (ix % (nx - 1) ? 1 : 0.5) * (iz % (nz - 1) ? 1 : 0.5) * bay * bay
-    const N = trib * FLOOR_LOAD * 1.1 * (storeys - tier + 1)
-    return Math.max(0.24, Math.sqrt(N / (0.5 * STEEL.fy) / 0.36))
+  const addPart = (p: Omit<Part, 'extent' | 'quat'>, ax: [Vec3, Vec3, Vec3]): number => {
+    const extent = [0, 1, 2].map((c) => ax.reduce((s, a, i) => s + Math.abs(a[c]) * p.size[i], 0)) as Vec3
+    return parts.push({ ...p, extent, quat: toQuat(ax) }) - 1
   }
 
-  const addMember = (m: Member, size: [number, number, number], quat: [number, number, number, number], shift = 0) => {
-    const i = members.push(m) - 1
-    const pos = mid(m.a, m.b)
-    pos[1] += shift
-    memberPart[i] = parts.push({
-      kind: m.kind, owner: i, size, pos, quat, mass: m.A * m.L * STEEL.rho, storey: m.storey, nodes: [m.a, m.b], label: m.label,
-    }) - 1
-    return i
+  // ---- Beams and floors, sized first because columns must carry them ----
+
+  interface BeamPlan { a: number; b: number; axis: 0 | 1; f: number; L: number; w: number; simple: boolean; mat: Material; s: Section }
+  const beamPlans: BeamPlan[] = []
+  const beamBy = new Map<string, number>()
+  const panelPlans: { f: number; nodes: Panel['nodes']; beams: number[]; area: number }[] = []
+  for (let f = 1; f <= storeys; f++) {
+    for (const axis of [0, 1] as const)
+      for (let iz = 0; iz < nz; iz++)
+        for (let ix = 0; ix < nx; ix++) {
+          const a = at(f, ix, iz)
+          const b = axis ? at(f, ix, iz + 1) : at(f, ix + 1, iz)
+          if (a < 0 || b < 0 || !layout.beam(f, axis, ix, iz)) continue
+          beamBy.set(`${axis},${f},${ix},${iz}`, beamPlans.push({ a, b, axis, f, L: Math.hypot(...sub(P[b], P[a])), w: 0, simple: matAt(a).brittle && !matAt(a).metal || matAt(b).brittle && !matAt(b).metal || (beamMat.brittle && !beamMat.metal), mat: beamMat, s: iBeam(1) }) - 1)
+        }
+    for (let iz = 0; iz < nz - 1; iz++)
+      for (let ix = 0; ix < nx - 1; ix++) {
+        const nodes: Panel['nodes'] = [at(f, ix, iz), at(f, ix + 1, iz), at(f, ix, iz + 1), at(f, ix + 1, iz + 1)]
+        const beams = [`0,${f},${ix},${iz}`, `0,${f},${ix},${iz + 1}`, `1,${f},${ix},${iz}`, `1,${f},${ix + 1},${iz}`].map((k) => beamBy.get(k) ?? -1)
+        if (nodes.some((n) => n < 0) || beams.some((b) => b < 0) || !layout.slab(f, ix, iz)) continue
+        const d1 = sub(P[nodes[3]], P[nodes[0]])
+        const d2 = sub(P[nodes[2]], P[nodes[1]])
+        const area = Math.abs(d1[0] * d2[2] - d1[2] * d2[0]) / 2
+        panelPlans.push({ f, nodes, beams, area })
+        for (const b of beams) beamPlans[b].w += (load * area) / 4 / beamPlans[b].L
+      }
   }
+  const onEdge = (p: BeamPlan) => {
+    const [f, ix, iz] = grid[p.a]
+    const [dx, dz] = p.axis ? [1, 0] : [0, 1]
+    return Math.min(at(f, ix - dx, iz - dz), at(f, ix + dx, iz + dz)) < 0
+  }
+  const roofPlan = (p: BeamPlan) => layout.roofs && onEdge(p)
+  const spandrel = (p: BeamPlan) => spec.wall[0] > 0 && !colMat.metal && onEdge(p)
+  // A cap on top, held by whichever roof beam is nearest the middle: tiers and finial, or a mast.
+  const capTiers: [number, number][] = layout.roofs ? [[4.6, 0.6], [3.2, 0.6], [1.8, 0.6], [0.28, 8]] : [[6, 12], [3.2, 26], [1, 22]]
+  const capDensity = layout.roofs ? 250 : 60
+  const findCap = () => {
+    if (!layout.roofs && !layout.mast) return null
+    const top = beamPlans.map((p, i) => ({ p, i })).filter(({ p }) => p.f === storeys)
+    const c: Vec3 = [0, 0, 0]
+    for (const { p } of top) for (const n of [p.a, p.b]) for (const k of [0, 2]) c[k] += P[n][k] / (2 * top.length)
+    const far = (q: BeamPlan) => Math.hypot((P[q.a][0] + P[q.b][0]) / 2 - c[0], (P[q.a][2] + P[q.b][2]) / 2 - c[2])
+    return { c, ...top.reduce((best, t) => (far(t.p) < far(best.p) ? t : best)) }
+  }
+  const cap = findCap()
+  const EAVES = 3
+  const ROOF_LOAD = 900
+  const nodeLoad = new Float64Array(N)
+  const endMoment = new Float64Array(N)
+  const maxDepth = Math.min(0.42 * storeyH, 1.6)
+  const beamDepthAt = new Float64Array(N)
+  const beamWidthAt = new Float64Array(N)
+  for (const p of beamPlans) {
+    if (roofPlan(p)) p.w += ROOF_LOAD * EAVES
+    if (p === cap?.p) p.w += capTiers.reduce((s, [w, h]) => s + w * w * h * capDensity * G0, 0) / p.L
+    if (spandrel(p)) {
+      // Here the beam is the wall itself, above and below the windows, tying the piers into one tube.
+      p.mat = colMat
+      const k = (p.f - 1) / Math.max(1, storeys - 1)
+      p.s = solid((spec.shape === 'ring' ? 0.42 : 0.34) * storeyH, Math.max(0.3, spec.wall[0] + (spec.wall[1] - spec.wall[0]) * k))
+      p.simple = false
+    } else p.s = designBeam(beamMat, p.L, p.w, Math.max(maxDepth, p.L / 13), p.simple)
+    const w = p.w + p.s.A * p.mat.rho * G0
+    for (const n of [p.a, p.b]) {
+      nodeLoad[n] += (w * p.L) / 2
+      if (!p.simple && spec.shape !== 'ring') endMoment[n] = Math.max(endMoment[n], (w * p.L * p.L) / 20)
+      beamDepthAt[n] = Math.max(beamDepthAt[n], p.s.depth)
+      beamWidthAt[n] = Math.max(beamWidthAt[n], p.s.width)
+    }
+  }
+
+  // ---- Columns, sized from the top down, changing every three storeys ----
+
+  const colSection: (Section | null)[] = new Array(N).fill(null)
+  const colWeight = new Float64Array(N)
+  const want = new Float64Array(N)
+  const isWall = (n: number) => spec.wall[0] > 0 && !colMat.metal && perimeter(n)
+  for (let n = 0; n < N; n++) {
+    if (nodeBelow[n] < 0) continue
+    const f = grid[n][0]
+    const above = at(f + 1, grid[n][1], grid[n][2])
+    colWeight[n] = nodeLoad[n] + (above >= 0 ? colWeight[above] + (colSection[above]?.A ?? 0) * storeyH * matAt(above).rho * G0 : 0)
+    want[n] = designColumn(matAt(n), colWeight[n] * 1.05, endMoment[n], storeyH, spec.minColumn)
+    if (isWall(n)) {
+      const [t0, t1] = spec.wall
+      const t = Math.max(0.3, t1 + (t0 - t1) * (1 - (f - 1) / Math.max(1, storeys - 1)))
+      const along = corner(n) ? Math.max(t, 0.3 * spec.bay) : (spec.shape === 'ring' ? 0.85 : 0.6) * spec.bay
+      colSection[n] = solid(t, along)
+    } else colSection[n] = matAt(n).metal ? hollow(want[n]) : solid(want[n], want[n])
+  }
+  for (let n = 0; n < N; n++) {
+    const s = colSection[n]
+    if (!s || isWall(n)) continue
+    let foot = n
+    while ((grid[foot][0] - 1) % 3 && nodeBelow[foot] >= 0 && colSection[nodeBelow[foot]]) foot = nodeBelow[foot]
+    const b = Math.max(want[n], want[foot])
+    colSection[n] = matAt(n).metal ? hollow(b) : solid(b, b)
+  }
+
+  // ---- Turn the plans into members and boxes ----
 
   for (let f = 1; f <= storeys; f++) {
     for (let iz = 0; iz < nz; iz++)
       for (let ix = 0; ix < nx; ix++) {
-        const b = columnWidth(f, ix, iz)
-        addMember(
-          {
-            kind: 'column', a: nodeId(spec, f - 1, ix, iz), b: nodeId(spec, f, ix, iz), storey: f,
-            A: 0.36 * b * b, Iy: 0.0492 * b ** 4, Iz: 0.0492 * b ** 4, J: 0.073 * b ** 4, Zy: 0.122 * b ** 3, Zz: 0.122 * b ** 3,
-            r: 0.37 * b, L: storeyH, depth: b, width: b, label: `Column ${grid(ix, iz)}, storey ${f}`,
-          },
-          // Stands on the slab below and stops under the beams above.
-          [b, storeyH - beamD - SLAB_T - 0.05, b], [0, 0, 0, 1], (SLAB_T + 0.01 - beamD) / 2,
-        )
-      }
-    const bx: number[][] = []
-    const bz: number[][] = []
-    const beam = (a: number, b: number, label: string, alongX: boolean) =>
-      addMember(
-        { kind: 'beam', a, b, storey: f, ...beamSec, L: bay, depth: beamD, width: beamW, label },
-        alongX ? [bay - 0.4 * k, beamD, beamW] : [beamW, beamD, bay - 0.4 * k], [0, 0, 0, 1], -beamD / 2,
-      )
-    for (let iz = 0; iz < nz; iz++) {
-      bx[iz] = []
-      for (let ix = 0; ix < nx - 1; ix++)
-        bx[iz][ix] = beam(nodeId(spec, f, ix, iz), nodeId(spec, f, ix + 1, iz), `Beam ${grid(ix, iz)}–${grid(ix + 1, iz)}, floor ${f}`, true)
-    }
-    for (let iz = 0; iz < nz - 1; iz++) {
-      bz[iz] = []
-      for (let ix = 0; ix < nx; ix++)
-        bz[iz][ix] = beam(nodeId(spec, f, ix, iz), nodeId(spec, f, ix, iz + 1), `Beam ${grid(ix, iz)}–${grid(ix, iz + 1)}, floor ${f}`, false)
-    }
-
-    for (let iz = 0; iz < nz - 1; iz++)
-      for (let ix = 0; ix < nx - 1; ix++) {
-        const nodes: Panel['nodes'] = [nodeId(spec, f, ix, iz), nodeId(spec, f, ix + 1, iz), nodeId(spec, f, ix, iz + 1), nodeId(spec, f, ix + 1, iz + 1)]
-        const label = `Slab ${grid(ix, iz)}–${grid(ix + 1, iz + 1)}, floor ${f}`
-        const p = panels.push({ nodes, beams: [bx[iz][ix], bx[iz + 1][ix], bz[iz][ix], bz[iz][ix + 1]], storey: f, label }) - 1
-        panelParts[p] = []
-        for (let q = 0; q < 4; q++)
-          panelParts[p].push(parts.push({
-            kind: 'slab', owner: p, size: [bay / 2 - 0.02, SLAB_T, bay / 2 - 0.02],
-            pos: [nodePos[3 * nodes[0]] + bay * (q & 1 ? 0.75 : 0.25), f * storeyH + SLAB_T / 2 + 0.01, nodePos[3 * nodes[0] + 2] + bay * (q & 2 ? 0.75 : 0.25)],
-            quat: [0, 0, 0, 1], mass: (FLOOR_LOAD / G0) * (bay / 2) ** 2, storey: f, nodes: [...nodes], label,
-          }) - 1)
+        const b = at(f, ix, iz)
+        if (b < 0 || nodeBelow[b] < 0) continue
+        const a = nodeBelow[b]
+        const s = colSection[b]!
+        const ref = spec.wall[0] > 0 || spec.shape === 'ring' ? outward(b) : ([1, 0, 0] as Vec3)
+        const dir = sub(P[b], P[a])
+        const L = Math.hypot(...dir)
+        const ax = axes(dir, ref)
+        const label = `Column ${name(b)}, storey ${f}`
+        const m = members.push({ ...s, kind: 'column', mat: matAt(b), a, b, storey: f, L, ref, axis: 0, simple: false, label }) - 1
+        columns.set(key(f, ix, iz), m)
+        // Stands on the slab below and stops under the beams above.
+        const lo = (SLAB_T + 0.03) / storeyH
+        const hi = 1 - (beamDepthAt[b] + 0.02) / storeyH
+        memberPart[m] = addPart({
+          kind: 'column', owner: m, size: [L * (hi - lo), s.depth, s.width], pos: lerp(P[a], P[b], (lo + hi) / 2),
+          mass: s.A * L * matAt(b).rho, storey: f, nodes: [a, b], color: matAt(b).color.column, label,
+        }, ax)
       }
 
-    // Glass hangs from the perimeter beam above it.
-    const pane = (beamIdx: number, alongX: boolean, out: number) => {
-      const m = members[beamIdx]
-      const pos = mid(m.a, m.b)
-      pos[1] -= storeyH / 2 - SLAB_T
-      pos[alongX ? 2 : 0] += out * 0.34
+    const memberOf = new Map<number, number>()
+    beamPlans.forEach((p, i) => {
+      if (p.f !== f) return
+      const dir = sub(P[p.b], P[p.a])
+      const ax = axes(dir, [0, 1, 0])
+      const label = `Beam ${name(p.a)}–${name(p.b)}, floor ${f}`
+      const m = members.push({ ...p.s, kind: 'beam', mat: p.mat, a: p.a, b: p.b, storey: f, L: p.L, ref: [0, 1, 0], axis: p.axis, simple: p.simple, label }) - 1
+      memberOf.set(i, m)
+      // Stop short of the columns, and of beams crossing at the joint.
+      const end = (n: number) => Math.min(0.3 * p.L, Math.max((colSection[n]?.width ?? 0) / 2, (colSection[n]?.depth ?? 0) / 2, beamWidthAt[n] / 2, p.L / 30) + 0.02)
+      // Wall panels run over the tops of the piers and meet at the corners.
+      const meet = (n: number) => (spec.shape === 'ring' ? 0.14 * p.s.width : !corner(n) ? 0.01 : p.axis ? p.s.width / 2 + 0.02 : -p.s.width / 2)
+      const trim = spandrel(p) ? meet : end
+      const ea = trim(p.a) / p.L
+      const eb = 1 - trim(p.b) / p.L
+      const pos = lerp(P[p.a], P[p.b], (ea + eb) / 2)
+      pos[1] -= p.s.depth / 2
+      memberPart[m] = addPart({
+        kind: 'beam', owner: m, size: [p.L * (eb - ea), p.s.depth, p.s.width], pos,
+        mass: p.s.A * p.L * p.mat.rho, storey: f, nodes: [p.a, p.b], color: p.mat.color.beam, label,
+      }, ax)
+    })
+
+    for (const p of panelPlans) {
+      if (p.f !== f) continue
+      const label = `Floor ${name(p.nodes[0])}–${name(p.nodes[3])}, floor ${f}`
+      const i = panels.push({ nodes: p.nodes, beams: p.beams.map((b) => memberOf.get(b)!), storey: f, area: p.area, label }) - 1
+      const [n0, n1, n2, n3] = p.nodes.map((n) => P[n])
+      const on = (u: number, v: number) => lerp(lerp(n0, n1, u), lerp(n2, n3, u), v)
+      panelParts[i] = []
+      for (let q = 0; q < 4; q++) {
+        const u = q & 1 ? 0.75 : 0.25
+        const v = q & 2 ? 0.75 : 0.25
+        const ex = sub(on(u + 0.25, v), on(u - 0.25, v))
+        const pos = on(u, v)
+        pos[1] += SLAB_T / 2 + 0.01
+        panelParts[i].push(addPart({
+          kind: 'slab', owner: i, size: [Math.hypot(...ex) - 0.02, SLAB_T, Math.max(0.1, p.area / 4 / Math.hypot(...ex) - 0.02)], pos,
+          mass: (load / G0) * (p.area / 4), storey: f, nodes: [...p.nodes], color: floor.color, label,
+        }, axes(ex, [0, 1, 0])))
+      }
+    }
+
+    // Glass fills the outer bays between one floor and the next, between masonry piers if there are any.
+    beamPlans.forEach((p, i) => {
+      if (p.f !== f || !layout.glass) return
+      const [, ix, iz] = grid[p.a]
+      const side = p.axis ? [at(f, ix - 1, iz), at(f, ix + 1, iz)] : [at(f, ix, iz - 1), at(f, ix, iz + 1)]
+      const far = p.axis ? [at(f, ix - 1, iz + 1), at(f, ix + 1, iz + 1)] : [at(f, ix + 1, iz - 1), at(f, ix + 1, iz + 1)]
+      const open = side.findIndex((s, k) => s < 0 || far[k] < 0)
+      const la = nodeBelow[p.a]
+      const lb = nodeBelow[p.b]
+      if (open < 0 || la < 0 || lb < 0) return
+      const top = lerp(P[p.a], P[p.b], 0.5)
+      const bot = lerp(P[la], P[lb], 0.5)
+      const ax = axes(sub(P[p.b], P[p.a]), norm(sub(top, bot)))
+      const sign = (open === 0 ? -1 : 1) * (Math.sign(p.axis ? ax[2][0] : ax[2][2]) || 1)
+      const piers = isWall(p.a) || isWall(p.b)
+      const out = piers ? 0 : Math.max(colSection[p.a]?.width ?? 0, colSection[p.b]?.width ?? 0) / 2 + 0.1
+      const mid = lerp(bot, top, 0.5)
+      const pos = mid.map((c, k) => c + ax[2][k] * sign * out + (k === 1 ? SLAB_T : 0)) as Vec3
+      const w = piers ? p.L - (colSection[p.a]!.width + colSection[p.b]!.width) / 2 - 0.1 : p.L - 0.1
+      if (w < 0.3) return
       const h = storeyH - 0.12
-      const w = bay - 0.1
-      parts.push({
-        kind: 'glass', owner: beamIdx, size: alongX ? [w, h, 0.05] : [0.05, h, w], pos, quat: [0, 0, 0, 1],
-        mass: w * h * 30, storey: f, nodes: [m.a, m.b], label: `Glazing, storey ${f}`,
-      })
-    }
-    for (let ix = 0; ix < nx - 1; ix++) pane(bx[0][ix], true, -1), pane(bx[nz - 1][ix], true, 1)
-    for (let iz = 0; iz < nz - 1; iz++) pane(bz[iz][0], false, -1), pane(bz[iz][nx - 1], false, 1)
+      addPart({ kind: 'glass', owner: memberOf.get(i)!, size: [w, h, 0.05], pos, mass: w * h * 30, storey: f, nodes: [p.a, p.b], color: 0x6fa3b0, label: `Glazing, storey ${f}` }, ax)
+    })
 
-    if (spec.bracing) {
-      // One braced bay on each face, zig-zagging up the tower.
-      const A = 0.008 * k * k
-      const brace = (a: number, b: number, label: string) => {
-        const d = [0, 1, 2].map((c) => nodePos[3 * b + c] - nodePos[3 * a + c])
-        const L = Math.hypot(...d)
-        // Quaternion turning local X onto the brace direction.
-        const q = [0, -d[2] / L, d[1] / L, 1 + d[0] / L]
-        const ql = Math.hypot(...q)
-        const quat = (ql < 1e-6 ? [0, 1, 0, 0] : q.map((c) => c / ql)) as [number, number, number, number]
-        addMember({ kind: 'brace', a, b, storey: f, A, Iy: 1e-5, Iz: 1e-5, J: 1e-5, Zy: 1e-4, Zz: 1e-4, r: 0.07 * k, L, depth: 0.18, width: 0.18, label }, [L - 1, 0.18, 0.18], quat)
+    for (const [ax0, az0, ax1, az1] of layout.braces(f)) {
+      const a = at(f - 1, ax0, az0)
+      const b = at(f, ax1, az1)
+      if (a < 0 || b < 0) continue
+      const dir = sub(P[b], P[a])
+      const L = Math.hypot(...dir)
+      const k = L / 7
+      const w = beamMat.metal ? 0.18 * k : Math.sqrt(0.016 * k * k * (355e6 / Math.min(beamMat.fc, 60e6)))
+      const s: Section = { ...solid(w, w), A: beamMat.metal ? 0.008 * k * k : w * w, r: beamMat.metal ? 0.07 * k : 0.289 * w }
+      const label = `Brace ${name(a)}–${name(b)}, storey ${f}`
+      const m = members.push({ ...s, kind: 'brace', mat: beamMat, a, b, storey: f, L, ref: [0, 1, 0], axis: 0, simple: false, label }) - 1
+      memberPart[m] = addPart({
+        kind: 'brace', owner: m, size: [L * 0.86, w, w], pos: lerp(P[a], P[b], 0.5), mass: s.A * L * beamMat.rho, storey: f, nodes: [a, b],
+        color: spec.beams === 'steel' ? 0xc7852f : beamMat.color.beam, label,
+      }, axes(dir, [0, 1, 0]))
+    }
+
+    // Tiled eaves slope down and out from the beams around each floor.
+    beamPlans.forEach((p, i) => {
+      if (p.f !== f || !roofPlan(p)) return
+      const out = outwardOf(p)
+      const down = norm([out[0], -0.45, out[2]])
+      const n = p.axis ? nz : nx
+      const j = grid[p.a][p.axis ? 2 : 1]
+      // Two opposite sides run through to the corners.
+      const extra = p.axis === 0 ? EAVES * 0.9 : 0
+      const along = norm(sub(P[p.b], P[p.a]))
+      const lo = j === 0 ? extra : 0
+      const hi = j === n - 2 ? extra : 0
+      const L = p.L + lo + hi - 0.03
+      const pos = lerp(P[p.a], P[p.b], 0.5).map((c, k) => c + (along[k] * (hi - lo)) / 2 + down[k] * (EAVES / 2 + 0.25) + (k === 1 ? 0.35 : 0)) as Vec3
+      addPart({ kind: 'roof', owner: memberOf.get(i)!, size: [L, 0.2, EAVES], pos, mass: (ROOF_LOAD * L * EAVES) / G0, storey: f, nodes: [p.a, p.b], color: 0x4a5054, label: `Eaves, floor ${f}` }, axes(along, norm(cross(down, along)).map((c, _, v) => c * Math.sign(v[1])) as Vec3))
+    })
+
+    // A stepped cap: roof tiers and finial on a pagoda, mast on a skyscraper.
+    if (f === storeys && cap) {
+      const { c } = cap
+      let y = f * storeyH + SLAB_T + 0.05
+      for (const [w, h] of capTiers) {
+        addPart({
+          kind: 'roof', owner: memberOf.get(cap.i)!, size: [w, h, w], pos: [c[0], y + h / 2, c[2]], mass: w * w * h * capDensity,
+          storey: f, nodes: [cap.p.a, cap.p.b], color: layout.roofs ? (w < 1 ? 0x7a6a3a : 0x4a5054) : 0x8d979c, label: layout.roofs ? 'Roof cap' : 'Mast',
+        }, [[1, 0, 0], [0, 1, 0], [0, 0, 1]])
+        y += h + 0.02
       }
-      const mx = Math.floor((nx - 2) / 2)
-      const mz = Math.floor((nz - 2) / 2)
-      const flip = f % 2
-      for (const iz of [0, nz - 1])
-        brace(nodeId(spec, f - 1, mx + flip, iz), nodeId(spec, f, mx + 1 - flip, iz), `Brace ${grid(mx, iz)}–${grid(mx + 1, iz)}, storey ${f}`)
-      for (const ix of [0, nx - 1])
-        brace(nodeId(spec, f - 1, ix, mz + flip), nodeId(spec, f, ix, mz + 1 - flip), `Brace ${grid(ix, mz)}–${grid(ix, mz + 1)}, storey ${f}`)
     }
   }
-  return { spec, perFloor, nodePos, nodeFixed, members, panels, parts, memberPart, panelParts, width, depth, height: storeys * storeyH }
+
+  function outwardOf(p: BeamPlan): Vec3 {
+    const [f, ix, iz] = grid[p.a]
+    if (p.axis) return at(f, ix - 1, iz) < 0 ? [-1, 0, 0] : [1, 0, 0]
+    return at(f, ix, iz - 1) < 0 ? [0, 0, -1] : [0, 0, 1]
+  }
+
+  // ---- Wind: each outer node catches half the gap to its neighbours ----
+
+  const windArea = new Float64Array(2 * N)
+  const joined = new Set(beamPlans.map((p) => Math.min(p.a, p.b) * N + Math.max(p.a, p.b)))
+  for (let n = 0; n < N; n++) {
+    const [f, ix, iz] = grid[n]
+    if (f === 0) continue
+    const faces = (a: number, b: number) => (a < 0 ? 1 : 0) + (b < 0 ? 1 : 0)
+    // Open gaps, such as those between the Eiffel Tower's legs, catch no wind.
+    const half = (m: number, c: number) => (m < 0 || !joined.has(Math.min(n, m) * N + Math.max(n, m)) ? 0 : Math.abs(P[m][c] - P[n][c]) / 2)
+    const west = at(f, ix - 1, iz), east = at(f, ix + 1, iz), north = at(f, ix, iz - 1), south = at(f, ix, iz + 1)
+    windArea[2 * n] = faces(west, east) * (half(north, 2) + half(south, 2)) * storeyH * layout.solidity
+    windArea[2 * n + 1] = faces(north, south) * (half(west, 0) + half(east, 0)) * storeyH * layout.solidity
+  }
+
+  const base = P.filter((_, n) => grid[n][0] === 0)
+  const span = (c: number) => 2 * Math.max(...base.map((p) => Math.abs(p[c])))
+  return {
+    spec, nodePos: new Float64Array(P.flat()), nodeFixed: grid.map(([f]) => f === 0), nodeBelow, windArea, members, panels, parts, memberPart, panelParts,
+    columnAt: (storey, ix, iz) => columns.get(key(storey, ix, iz)) ?? -1,
+    width: span(0), depth: span(2), height: storeys * storeyH,
+  }
 }
 
 /** In-plane stiffness of a floor panel, represented by two crossed struts. */
-export const DIAPHRAGM = { E: CONCRETE_E, A: 0.25 }
+export const DIAPHRAGM_AREA = 0.25
