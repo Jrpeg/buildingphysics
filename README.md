@@ -34,7 +34,7 @@ Add a building to `src/templates.ts` or a material to `src/sim/materials.ts`. Bo
 
 ## Deploying
 
-Vercel runs the tests, then builds (`vercel.json`). If either fails, the live site stays as it was.
+Every push to `main` goes live at https://buildingphysicspri.vercel.app. Vercel runs the tests, then builds (`vercel.json`). If either fails, the live site stays as it was.
 
 ## Known simplifications
 
