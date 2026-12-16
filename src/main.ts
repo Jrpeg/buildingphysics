@@ -1,0 +1,355 @@
+import '@fontsource/barlow-semi-condensed/latin-400.css'
+import '@fontsource/barlow-semi-condensed/latin-600.css'
+import './style.css'
+import { hazardByType, HAZARDS, type HazardDef, type HazardInstance, type ParamDef } from './hazards'
+import { PRESETS } from './presets'
+import type { FrameMessage, ToWorker } from './protocol'
+import { buildBuilding, DEFAULT_SPEC, type Building, type BuildingSpec } from './sim/building'
+import { View, type Hit } from './ui/view'
+
+interface Saved { name: string; spec: BuildingSpec; hazards: HazardInstance[] }
+
+const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
+const el = <K extends keyof HTMLElementTagNameMap>(tag: K, props: Record<string, unknown> = {}, ...kids: (Node | string)[]): HTMLElementTagNameMap[K] => {
+  const e = Object.assign(document.createElement(tag), props)
+  e.append(...kids)
+  return e
+}
+
+const view = new View($('view'))
+const worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' })
+const send = (m: ToWorker) => worker.postMessage(m)
+
+let spec: BuildingSpec = { ...DEFAULT_SPEC }
+let building: Building
+let hazards: HazardInstance[] = []
+let preset: string | null = null
+let tool: HazardDef | null = null
+const values: Record<string, Record<string, number>> = Object.fromEntries(HAZARDS.map((h) => [h.type, Object.fromEntries(h.params.map((p) => [p.key, p.value]))]))
+let buildId = 0
+/** 'ready' means nothing has moved yet; edits then change what the next run will do. */
+let phase: 'ready' | 'running' | 'paused' = 'ready'
+let last: FrameMessage | null = null
+let shownTime = 0
+
+// ---- Running ---------------------------------------------------------------
+
+function rebuild(frameCamera = false, run = false): void {
+  building = buildBuilding(spec)
+  view.setBuilding(building, frameCamera)
+  last = null
+  shownTime = 0
+  phase = run ? 'running' : 'ready'
+  $('log').replaceChildren(el('li', { className: 'empty' }, 'Nothing has failed yet.'))
+  logCount = 0
+  send({ type: 'build', id: ++buildId, spec, hazards, run })
+  refresh()
+}
+
+function toggleRun(): void {
+  if (phase === 'ready') return rebuild(false, true)
+  phase = phase === 'running' ? 'paused' : 'running'
+  send({ type: 'run', run: phase === 'running' })
+  refresh()
+}
+
+function addHazard(h: HazardInstance): void {
+  if (phase !== 'ready') {
+    h.at = Math.round((last?.stats.time ?? 0) * 60 + 1) / 60
+    send({ type: 'add', hazard: h })
+  }
+  hazards.push(h)
+  preset = null
+  refresh()
+}
+
+worker.onmessage = (e: MessageEvent<FrameMessage>) => {
+  if (e.data.id !== buildId) return
+  last = e.data
+  view.setFrame(last)
+  readout()
+  appendLog(last)
+}
+worker.onerror = (e) => {
+  $('log').replaceChildren(el('li', { className: 'empty' }, `The simulation stopped: ${e.message || 'unknown error'}. Press Reset to start again.`))
+}
+
+function animate(): void {
+  if (last) {
+    const dt = last.stats.time - shownTime
+    if (dt > 0) view.particles.update(Math.min(dt, 0.1))
+    shownTime = last.stats.time
+  }
+  view.render()
+  requestAnimationFrame(animate)
+}
+
+// ---- Panels ----------------------------------------------------------------
+
+function slider(p: ParamDef, value: number, onInput: (v: number) => void): HTMLElement {
+  const text = (v: number) => `${v}${p.unit === '°' || !p.unit ? p.unit : ` ${p.unit}`}`
+  const out = el('output', {}, text(value))
+  const input = el('input', { type: 'range', min: String(p.min), max: String(p.max), step: String(p.step) })
+  input.value = String(value)
+  input.oninput = () => {
+    out.textContent = text(+input.value)
+    onInput(+input.value)
+  }
+  const label = el('label', { className: 'field' }, el('span', {}, p.label), out, input)
+  return label
+}
+
+function pressable(label: string, on: boolean, click: () => void): HTMLButtonElement {
+  const b = el('button', { type: 'button', onclick: click }, label)
+  b.setAttribute('aria-pressed', String(on))
+  return b
+}
+
+function refresh(): void {
+  $('tools').replaceChildren(...HAZARDS.map((h) => pressable(h.label, tool === h, () => {
+    tool = tool === h ? null : h
+    refresh()
+  })))
+  const box = $('tool')
+  box.replaceChildren()
+  if (tool) {
+    const t = tool
+    box.append(el('p', {}, t.blurb))
+    for (const p of t.params) {
+      const max = p.key === 'storey' ? spec.storeys : p.max
+      values[t.type][p.key] = Math.min(values[t.type][p.key], max)
+      box.append(slider({ ...p, max }, values[t.type][p.key], (v) => (values[t.type][p.key] = v)))
+    }
+    if (t.placement === 'part') box.append(el('p', { className: 'hint' }, phase === 'ready' ? 'Click the building to place it.' : 'Click the building to use it now.'))
+    else box.append(el('button', { className: 'wide', onclick: () => addHazard({ type: t.type, params: { ...values[t.type] } }) }, phase === 'ready' ? 'Add to this run' : 'Start now'))
+  }
+  const aiming = tool?.placement === 'part'
+  $('view').classList.toggle('aim', aiming)
+  view.setGlassDim(aiming && tool!.type !== 'projectile' && tool!.type !== 'ball')
+  view.setMarkers(phase === 'ready' ? hazards : [])
+
+  scenarioList()
+  presetList()
+  $('run').textContent = phase === 'running' ? 'Pause' : phase === 'paused' ? 'Resume' : 'Run'
+}
+
+function scenarioList(): void {
+  const ul = $('scenario')
+  $('clear').hidden = !hazards.length
+  $('save').hidden = !hazards.length
+  if (!hazards.length) return ul.replaceChildren(el('li', { className: 'empty' }, 'No hazards yet. Choose one above or load a scenario.'))
+  // Identical hazards, such as a row of charges, share a line.
+  const rows = new Map<string, HazardInstance[]>()
+  for (const h of hazards) {
+    const { delay: _, ...rest } = h.params
+    const key = h.type + JSON.stringify(rest) + (h.at === undefined ? '' : h.at)
+    rows.set(key, [...(rows.get(key) ?? []), h])
+  }
+  ul.replaceChildren(...[...rows.values()].map((list) => {
+    const h = list[0]
+    const def = hazardByType.get(h.type)!
+    const where = h.target && list.length === 1 ? building.parts[h.target.part]?.label : ''
+    const facts = def.params.filter((p) => p.key !== 'delay' || h.params.delay > 0).map((p) => (p.unit ? `${h.params[p.key]}${p.unit === '°' ? '' : ' '}${p.unit}` : `${p.label.toLowerCase()} ${h.params[p.key]}`)).slice(0, 3)
+    const detail = [where, h.at !== undefined ? `at ${h.at.toFixed(1)} s` : '', ...(list.length === 1 ? facts : [])].filter(Boolean).join(', ')
+    return el('li', {}, el('span', {}, def.label + (list.length > 1 ? ` × ${list.length}` : ''), el('small', {}, detail)), el('button', {
+      className: 'link',
+      ariaLabel: `Remove ${def.label}`,
+      onclick: () => {
+        hazards = hazards.filter((x) => !list.includes(x))
+        preset = null
+        if (phase === 'ready') refresh()
+        else rebuild()
+      },
+    }, 'Remove'))
+  }))
+}
+
+function saved(): Saved[] {
+  try {
+    const v = JSON.parse(localStorage.getItem('scenarios') ?? '[]')
+    return Array.isArray(v) ? v : []
+  } catch {
+    return []
+  }
+}
+
+function store(list: Saved[]): void {
+  try {
+    localStorage.setItem('scenarios', JSON.stringify(list))
+  } catch {
+    $('savename').setAttribute('placeholder', 'This browser blocked saving')
+  }
+}
+
+function presetList(): void {
+  const mine = saved()
+  $('presets').replaceChildren(
+    ...PRESETS.map((p) => el('li', {}, el('button', { className: 'load', onclick: () => loadPreset(p.name) }, p.name, el('small', {}, p.blurb)))),
+    ...mine.map((s, i) => el('li', {},
+      el('button', {
+        className: 'load',
+        onclick: () => {
+          spec = { ...DEFAULT_SPEC, ...s.spec }
+          hazards = structuredClone(s.hazards)
+          preset = null
+          specPanel()
+          rebuild(true)
+        },
+      }, s.name, el('small', {}, `Saved, ${s.spec.storeys} storeys`)),
+      el('button', { className: 'link', ariaLabel: `Delete ${s.name}`, onclick: () => (store(mine.filter((_, k) => k !== i)), presetList()) }, 'Delete'),
+    )),
+  )
+}
+
+function loadPreset(name: string): void {
+  hazards = PRESETS.find((p) => p.name === name)!.hazards(spec)
+  preset = name
+  tool = null
+  rebuild()
+}
+
+const SPEC_FIELDS: ParamDef[] = [
+  { key: 'storeys', label: 'Storeys', min: 2, max: 40, step: 1, value: 0, unit: '' },
+  { key: 'nx', label: 'Columns, A to F', min: 2, max: 6, step: 1, value: 0, unit: '' },
+  { key: 'nz', label: 'Columns, 1 to 6', min: 2, max: 6, step: 1, value: 0, unit: '' },
+  { key: 'bay', label: 'Column spacing', min: 4, max: 9, step: 0.5, value: 0, unit: 'm' },
+  { key: 'storeyH', label: 'Storey height', min: 3, max: 5, step: 0.1, value: 0, unit: 'm' },
+  { key: 'strength', label: 'Strength against design', min: 0.5, max: 2, step: 0.05, value: 0, unit: '×' },
+]
+
+function specPanel(): void {
+  let timer = 0
+  const change = (next: Partial<BuildingSpec>) => {
+    spec = { ...spec, ...next }
+    clearTimeout(timer)
+    timer = window.setTimeout(() => {
+      const strengthOnly = Object.keys(next).every((k) => k === 'strength')
+      // Part numbers change with the geometry, so placed hazards cannot carry over.
+      if (preset) hazards = PRESETS.find((p) => p.name === preset)!.hazards(spec)
+      else if (!strengthOnly) hazards = hazards.filter((h) => !h.target)
+      rebuild(!strengthOnly)
+    }, 150)
+  }
+  const bracing = el('input', { type: 'checkbox', checked: spec.bracing, onchange: () => change({ bracing: bracing.checked }) })
+  $('spec').replaceChildren(
+    ...SPEC_FIELDS.map((p) => slider(p, spec[p.key as 'storeys'], (v) => change({ [p.key]: v }))),
+    el('label', { className: 'check' }, bracing, 'Diagonal bracing on each face'),
+  )
+}
+
+function readout(): void {
+  if (!last) return
+  const s = last.stats
+  const cells: [string, string, boolean?][] = [
+    ['Time', `${s.time.toFixed(1)} s`],
+    ['Running at', phase === 'running' ? `${last.rate.toFixed(last.rate < 0.95 ? 2 : 1)}×` : '–'],
+    ['Worst load', s.standing ? `${Math.round(Math.min(s.maxUtil, 9.99) * 100)}%` : '–', s.maxUtil > 0.85],
+    ['Roof sway', s.standing ? (s.sway < 0.995 ? `${Math.round(s.sway * 100)} cm` : `${s.sway.toFixed(1)} m`) : '–'],
+    ['Members failed', String(s.failed), s.failed > 0],
+    ['Still standing', `${Math.round((100 * s.standing) / s.members)}%`, s.standing < s.members * 0.9],
+  ]
+  $('readout').replaceChildren(...cells.map(([k, v, hot]) => el('div', {}, el('span', {}, k), el('b', { className: hot ? 'hot' : '' }, v))))
+}
+
+let logCount = 0
+function appendLog(f: FrameMessage): void {
+  if (!f.log.length) return
+  const ol = $('log')
+  if (!logCount) ol.replaceChildren()
+  // The first failures explain the collapse; hundreds more would bury them.
+  const room = 200 - logCount
+  ol.append(...f.log.slice(0, Math.max(0, room)).map((l) => el('li', {}, el('time', {}, `${l.t.toFixed(2)}`), el('span', {}, l.label, el('small', {}, l.cause)))))
+  logCount += f.log.length
+  if (room > 0 && logCount >= 200) ol.append(el('li', { className: 'empty' }, 'Showing the first 200.'))
+}
+
+// ---- Pointer ---------------------------------------------------------------
+
+let down: [number, number] | null = null
+let hover: [number, number] | null = null
+
+function act(hit: Hit): void {
+  if (tool?.placement !== 'part') return
+  addHazard({ type: tool.type, params: { ...values[tool.type] }, target: { part: hit.part, point: hit.point, from: view.camera.position.toArray() } })
+}
+const pickAt = (x: number, y: number) => view.pick(x, y, tool?.type === 'projectile' || tool?.type === 'ball' || !tool)
+
+view.canvas.addEventListener('pointerdown', (e) => (down = e.button === 0 ? [e.clientX, e.clientY] : null))
+view.canvas.addEventListener('pointerup', (e) => {
+  if (!down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 5) return
+  const hit = pickAt(e.clientX, e.clientY)
+  if (hit) act(hit)
+})
+view.canvas.addEventListener('pointermove', (e) => (hover = e.buttons ? null : [e.clientX, e.clientY]))
+view.canvas.addEventListener('pointerleave', () => (hover = null))
+
+setInterval(() => {
+  const hit = hover && pickAt(...hover)
+  const tip = $('tip')
+  tip.hidden = !hit
+  view.highlight(hit ? hit.part : -1)
+  if (!hit || !hover) return
+  const p = building.parts[hit.part]
+  const member = p.kind === 'column' || p.kind === 'beam' || p.kind === 'brace'
+  const note = last?.state[hit.part] ? 'Broken loose' : member && last ? `Carrying ${Math.round(last.util[hit.part] * 100)}% of its capacity` : ''
+  tip.replaceChildren(p.label, el('small', {}, note))
+  tip.style.left = `${Math.min(hover[0] + 16, innerWidth - 240)}px`
+  tip.style.top = `${hover[1] + 16}px`
+}, 60)
+
+// ---- Controls --------------------------------------------------------------
+
+$('run').onclick = toggleRun
+$('reset').onclick = () => rebuild()
+$('clear').onclick = () => {
+  hazards = []
+  preset = null
+  rebuild()
+}
+$('save').onclick = () => {
+  $('saveform').hidden = false
+  $('savename').focus()
+}
+$('saveform').onsubmit = (e) => {
+  e.preventDefault()
+  const name = $<HTMLInputElement>('savename')
+  store([...saved(), { name: name.value.trim() || 'Untitled', spec, hazards }])
+  name.value = ''
+  $('saveform').hidden = true
+  presetList()
+}
+$('exaggerate').onchange = () => send({ type: 'exaggerate', value: +$<HTMLSelectElement>('exaggerate').value })
+
+let speed = 1
+function segments(): void {
+  $('speeds').replaceChildren(...[0.1, 0.25, 0.5, 1].map((v) => pressable(v === 1 ? 'Real time' : `${v}×`, speed === v, () => {
+    speed = v
+    send({ type: 'speed', speed })
+    segments()
+  })))
+  $('modes').replaceChildren(...(['Building', 'Loads'] as const).map((m) => pressable(m, view.stress === (m === 'Loads'), () => {
+    view.setStress(m === 'Loads')
+    $('legend').hidden = !view.stress
+    segments()
+  })))
+}
+
+addEventListener('keydown', (e) => {
+  if (e.target instanceof HTMLInputElement && e.target.type !== 'range') return
+  if (e.code === 'Space' && !(e.target instanceof HTMLButtonElement)) {
+    e.preventDefault()
+    toggleRun()
+  } else if (e.key === 'r' && !e.ctrlKey && !e.metaKey) rebuild()
+  else if (e.key === 'Escape' && tool) {
+    tool = null
+    refresh()
+  }
+})
+
+segments()
+specPanel()
+// Wait for the typeface so the column-grid labels are drawn with it.
+document.fonts.load('600 50px "Barlow Semi Condensed"').finally(() => {
+  rebuild(true)
+  animate()
+})

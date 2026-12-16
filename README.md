@@ -1,2 +1,35 @@
-# buildingphysics
-building physics test
+# Building Physics
+
+A 3D browser sandbox. Build a steel tower, choose how to damage it, and watch the loads decide how it falls.
+
+It is a simulation toy and learning tool. Do not use it to judge real buildings.
+
+## Run it
+
+```
+npm install
+npm run dev     # local server
+npm test        # solver and collapse tests
+npm run build   # type-check and build to dist/
+```
+
+## How it works
+
+- `src/sim/frame.ts`: 3D frame solver. Finds the force in every column and beam, stepping through time.
+- `src/sim/capacity.ts`: how much a member can carry, including buckling and heat.
+- `src/sim/building.ts`: generates the tower and sizes its columns.
+- `src/sim/simulation.ts`: joins the frame solver to Rapier, which moves anything that has broken loose. Impacts feed back as loads.
+- `src/worker.ts`: runs all of that off the main thread.
+- `src/ui/`, `src/main.ts`: drawing and controls.
+
+## Add a hazard
+
+Write a module in `src/hazards/` that exports a `HazardDef`, then list it in `src/hazards/index.ts`. Its controls are generated from `params`.
+
+## Known simplifications
+
+- Members are elastic until they break. An allowance for plastic bending is built into their capacity.
+- Joints are as strong as the members they connect.
+- A large block that breaks free stays rigid and crushes from the point of contact.
+- Falling blocks pass through loose rubble, and the oldest rubble is removed past 1,200 pieces.
+- Blast ignores shielding by walls or floors.
