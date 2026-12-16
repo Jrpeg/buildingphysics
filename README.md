@@ -32,6 +32,10 @@ Write a module in `src/hazards/` that exports a `HazardDef`, then list it in `sr
 
 Add a building to `src/templates.ts` or a material to `src/sim/materials.ts`. Both appear in the page by themselves.
 
+## Deploying
+
+Vercel runs the tests, then builds (`vercel.json`). If either fails, the live site stays as it was.
+
 ## Known simplifications
 
 - The famous buildings copy the real ones' size, shape and main material, not their actual framing.
