@@ -1,56 +1,41 @@
 # Building Physics: plan
 
-> **Status:** a first version of all six milestones is built. Two things differ from the plan below.
-> The solver steps through time from the start, so sudden failures and earthquakes are handled directly
-> rather than with a load amplification factor. Fire moved up from "later ideas".
+Everything before this is built and live: 9 buildings, 9 materials, 13 hazards, 8 scenarios, scenery.
+See README.md for how the code fits together. Delete each item below once it ships.
 
-## Goal
-A 3D browser sandbox: build a skyscraper, damage it in chosen ways, run the simulation and watch how it fails under gravity. Failure should follow from the structure's loads and stresses, not from scripted animation.
+## Next: swap the side panels
 
-It is a simulation toy and learning tool, not a tool for designing real buildings.
+Layout and styling only. No changes to physics, hazards or scenarios.
 
-## Approach
-Solving stresses and tumbling debris are different problems, so use two layers:
+### Left panel: the building and its readings
+Top to bottom:
+1. Title
+2. **Buildings**: icon grid in the same style as the hazard grid. Always visible, replacing the dropdown list. The chosen building is highlighted, with its facts and one-line blurb underneath.
+3. **Readings**: time, speed, peak load, sway, broken, standing. The load colour key goes here too, shown only in Loads view.
+4. **Failures**: scrolls inside its own area
+5. **Building settings**: collapsible, as now
 
-1. **Structural solver (our code).** The building is a frame of nodes joined by columns and beams, each with a material and cross-section. We compute the force and stress in every member (3D direct stiffness method). Members over capacity break, loads redistribute and we solve again. This gives progressive collapse.
-2. **Rigid-body physics (Rapier).** Pieces that lose their support become falling bodies. Their impacts feed back into the solver as loads on what is still standing.
+### Right panel: breaking it
+Top to bottom:
+1. **Hazards**: icon grid, as now
+2. **Hazard tweaks**: sliders and hint for the chosen hazard
+3. **Scenarios**: presets, then the user's saved ones
+4. **This run**: what is queued, with Save and Clear
 
-## Stack
-- TypeScript and Vite, deployed by Vercel
-- Three.js for 3D rendering
-- Rapier (`@dimforge/rapier3d-compat`) for collisions
-- Web Worker for the solver, so the view stays smooth
-- Vitest for tests
+The bottom bar (run, reset, speed, view, sway) stays where it is.
 
-## Hazards
-Each hazard is a self-contained module with its own settings, so more can be added. Several can be active in one run.
+### Where to change it
+- `index.html`: move the sections between `#left` and `#right`. Keep the element ids, because `main.ts` finds everything by id. `#gallery` (a `<details>`) and `#current` go away.
+- `src/main.ts`: `gallery()` draws the grid, copying how `refresh()` draws `#tools`. `loadTemplate()` still closes `#gallery`; remove that line.
+- `src/templates.ts`: add a short label for the grid, such as "Empire State" or "Pisa". Keep `name` unchanged: saved scenarios and tests look buildings up by it.
+- `src/style.css`: share the `.tools` grid style. The panel rules are tied to `#left` and `#right` (widths, scrolling, `.grow`, and the 1000 px and 640 px breakpoints), so they must swap too.
 
-| Hazard | First version |
-|---|---|
-| Remove member | Click a column or beam to delete it |
-| Projectiles | Fire from the camera; impact force damages members |
-| Wrecking ball | Heavy body on a cable |
-| Explosives | Place charges, set timing, detonate |
-| Wind | Sideways pressure increasing with height |
-| Earthquake | Time-varying ground acceleration |
-| Later ideas | Fire (steel weakens with heat), overload, foundation failure |
+### Watch for
+- **Height:** the left panel now holds a grid, readings, failures and settings. Failures must keep a usable height at 1440 × 900, including with settings open.
+- **Phones:** today `#right` is the readings strip along the top and `#left` is the bottom sheet. After the swap, keep readings on top and hazards in the bottom sheet, and make sure buildings can still be reached.
+- **Medium widths:** below 1000 px, failures and settings are hidden today. Hazards must not be caught by that rule once they move.
 
-## Milestones
-Each one ends with something you can see on the Vercel URL.
-
-1. **Scene:** project setup, ground, camera, a generated building (storeys and column grid adjustable).
-2. **Solver:** gravity loads, members coloured by stress. Tested against textbook beam and column results.
-3. **Failure:** click to remove a member, loads redistribute, overloaded members break.
-4. **Collapse:** detached parts fall with Rapier and load what they hit.
-5. **Hazards:** projectiles, wrecking ball, explosives, then wind and earthquake.
-6. **Sandbox:** hazard picker, run, pause, reset, slow motion, saved scenarios.
-
-## Risks
-- **Speed.** Start around 20 storeys with a 4 × 4 column grid, measure, then scale up.
-- **Dynamics.** A static solver misses the jolt of a sudden failure. Start with a load amplification factor; earthquakes need a proper time-stepping solver.
-- **Buckling.** Slender columns fail before reaching material strength, so include an Euler buckling check from milestone 2.
-
-## Starting assumptions
-- Steel frame with concrete floor slabs
-- SI units
-- Desktop browser first
+### Done when
+- `npm test` and `npm run build` pass.
+- Checked in a browser at 1440 × 900, about 900 px wide, and 390 × 844: pick a building, aim a hazard, adjust it, run, load a scenario, save, clear.
+- Pushed to `main`, and the new version is confirmed live at https://buildingphysicspri.vercel.app (takes about 3 minutes).
