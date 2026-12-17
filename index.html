@@ -10,19 +10,41 @@
   <body>
     <main id="view" aria-label="3D view of the tower"></main>
 
-    <aside id="left" class="panel">
+    <aside id="left" class="panel" aria-label="Building and readings">
       <header>
         <h1>🏗️ Building Physics</h1>
       </header>
-      <details id="gallery">
-        <summary><span id="current"></span></summary>
-        <ul id="templates" class="list picks"></ul>
+      <section id="buildings">
+        <h2>Buildings</h2>
+        <div id="templates" class="tools"></div>
+        <p id="about"></p>
+      </section>
+      <section id="readings" aria-label="Readings">
+        <div id="readout"></div>
+        <div class="legend" id="legend" hidden>
+          <div class="ramp"></div>
+          <div class="ends"><span>No load</span><span>Fails</span></div>
+        </div>
+      </section>
+      <section class="grow">
+        <h2>Failures</h2>
+        <ol id="log" class="log"></ol>
+      </section>
+      <details id="building">
+        <summary>⚙️ Building settings</summary>
+        <div id="spec"></div>
       </details>
-      <p id="about"></p>
+    </aside>
+
+    <aside id="right" class="panel" aria-label="Hazards and scenarios">
       <section>
         <h2>Hazards</h2>
         <div id="tools" class="tools"></div>
         <div id="tool" class="tool"></div>
+      </section>
+      <section>
+        <h2>Scenarios</h2>
+        <ul id="presets" class="list picks"></ul>
       </section>
       <section>
         <h2>This run <span><button id="save" class="link">💾 Save</button> <button id="clear" class="link">🗑️ Clear</button></span></h2>
@@ -32,26 +54,6 @@
         </form>
         <ul id="scenario" class="list"></ul>
       </section>
-      <section>
-        <h2>Scenarios</h2>
-        <ul id="presets" class="list picks"></ul>
-      </section>
-    </aside>
-
-    <aside id="right" class="panel">
-      <section id="readout" aria-label="Readings"></section>
-      <section class="legend" id="legend" hidden>
-        <div class="ramp"></div>
-        <div class="ends"><span>No load</span><span>Fails</span></div>
-      </section>
-      <section class="grow">
-        <h2>Failures</h2>
-        <ol id="log" class="log"></ol>
-      </section>
-      <details id="building">
-        <summary>⚙️ Building</summary>
-        <div id="spec"></div>
-      </details>
     </aside>
 
     <nav id="transport" class="panel" aria-label="Simulation controls">

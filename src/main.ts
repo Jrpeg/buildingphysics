@@ -222,20 +222,21 @@ function loadPreset(name: string): void {
 }
 
 function gallery(): void {
-  $('current').replaceChildren(`${template.icon} ${template.name}`, el('small', {}, template.facts))
-  $('about').textContent = template.blurb
   $('templates').replaceChildren(...TEMPLATES.map((t) => {
-    const b = el('button', { className: 'load', onclick: () => loadTemplate(t) }, `${t.icon} ${t.name}`, el('small', {}, t.facts))
-    b.setAttribute('aria-current', String(t === template))
-    return el('li', {}, b)
+    const b = pressable('', t === template, () => loadTemplate(t))
+    b.title = t.name
+    b.append(el('i', { ariaHidden: 'true' }, t.icon), t.label)
+    return b
   }))
+  $('about').replaceChildren(el('b', {}, template.facts), template.blurb)
+  // On phones the grid is a sideways strip, and redrawing it returns it to the start.
+  $('templates').querySelector('[aria-pressed=true]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
 }
 
 function loadTemplate(t: Template): void {
   template = t
   spec = { ...t.spec }
   hazards = preset ? PRESETS.find((p) => p.name === preset)!.hazards(spec) : hazards.filter((h) => !h.target)
-  $<HTMLDetailsElement>('gallery').open = false
   gallery()
   specPanel()
   rebuild(true)

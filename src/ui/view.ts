@@ -89,8 +89,8 @@ export class View {
     if (!w || !h) return
     this.renderer.setSize(w, h)
     this.camera.aspect = w / h
-    // On phones the controls cover the lower half, so centre the view in what is left.
-    if (w <= 640) this.camera.setViewOffset(w, h, 0, h * 0.16, w, h)
+    // On phones there are panels above and below, so centre the view in the gap.
+    if (w <= 640) this.camera.setViewOffset(w, h, 0, h * 0.125, w, h)
     else this.camera.clearViewOffset()
     this.camera.updateProjectionMatrix()
     this.particles.resize(h * this.renderer.getPixelRatio(), this.camera.fov)
@@ -153,7 +153,7 @@ export class View {
     fog.far = Math.max(620, reach * 5)
     if (frameCamera) {
       // Tall, narrow screens need more distance to fit the building between the panels.
-      const d = Math.max(45, reach * 1.75) * Math.max(1, 1.15 / this.camera.aspect)
+      const d = Math.max(45, reach * 1.75) * Math.max(1, (this.host.clientWidth <= 640 ? 1.5 : 1.15) / this.camera.aspect)
       this.controls.target.set(0, b.height * 0.43, 0)
       this.camera.position.set(d * 0.55, b.height * 0.5 + 10, d * 0.83)
       this.controls.update()
