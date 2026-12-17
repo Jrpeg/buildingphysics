@@ -250,15 +250,70 @@ function loadTemplate(t: Template): void {
 
 /** Settings that only make sense when the shape can stretch. */
 const FLEXIBLE = ['box', 'setback', 'wedge']
-const SPEC_FIELDS: ParamDef[] = [
-  { key: 'storeys', label: '🏢 Storeys', min: 2, max: 48, step: 1, value: 0, unit: '' },
-  { key: 'nx', label: '↔️ Columns wide', min: 2, max: 8, step: 1, value: 0, unit: '' },
-  { key: 'nz', label: '↗️ Columns deep', min: 2, max: 8, step: 1, value: 0, unit: '' },
-  { key: 'bay', label: '📏 Spacing', min: 4, max: 10, step: 0.1, value: 0, unit: 'm' },
-  { key: 'storeyH', label: '↕️ Storey height', min: 3, max: 8, step: 0.05, value: 0, unit: 'm' },
-  { key: 'strength', label: '💪 Strength', min: 0.5, max: 2, step: 0.05, value: 0, unit: '×' },
-  { key: 'lean', label: '📐 Lean', min: 0, max: 25, step: 0.5, value: 0, unit: '°' },
+interface SpecField { key: 'storeys' | 'nx' | 'nz' | 'bay' | 'storeyH' | 'strength' | 'lean'; icon: string; label: string; name: string; min: number; max: number; step: number; tap: number; unit: string }
+/** `tap` is how far the buttons move it; `step` is how finely it can be typed. */
+const SPEC_FIELDS: SpecField[] = [
+  { key: 'storeys', icon: '🏢', label: 'Storeys', name: 'Storeys', min: 2, max: 48, step: 1, tap: 1, unit: '' },
+  { key: 'nx', icon: '↔️', label: 'Wide', name: 'Columns wide', min: 2, max: 8, step: 1, tap: 1, unit: '' },
+  { key: 'nz', icon: '↗️', label: 'Deep', name: 'Columns deep', min: 2, max: 8, step: 1, tap: 1, unit: '' },
+  { key: 'bay', icon: '📏', label: 'Spacing', name: 'Column spacing', min: 4, max: 10, step: 0.1, tap: 0.5, unit: ' m' },
+  { key: 'storeyH', icon: '↕️', label: 'Height', name: 'Storey height', min: 3, max: 8, step: 0.01, tap: 0.1, unit: ' m' },
+  { key: 'strength', icon: '💪', label: 'Strength', name: 'Strength', min: 0.5, max: 2, step: 0.05, tap: 0.1, unit: '×' },
+  { key: 'lean', icon: '📐', label: 'Lean', name: 'Lean', min: 0, max: 25, step: 0.5, tap: 0.5, unit: '°' },
 ]
+
+/** A tile with a number to type over, and buttons either side that repeat while held. */
+function stepper(f: SpecField, start: number, onInput: (v: number) => void): HTMLElement {
+  let value = start
+  const input = el('input', { type: 'text', inputMode: 'decimal', ariaLabel: f.name, autocomplete: 'off' })
+  const show = () => {
+    input.value = `${+value.toFixed(2)}${f.unit}`
+    less.disabled = value <= f.min
+    more.disabled = value >= f.max
+  }
+  const set = (v: number) => {
+    const next = +Math.min(f.max, Math.max(f.min, Math.round(v / f.step) * f.step)).toFixed(2)
+    if (Number.isFinite(next) && next !== value) onInput((value = next))
+    show()
+  }
+  const button = (sign: number) => {
+    let timer = 0
+    let held = false
+    const stop = () => clearTimeout(timer)
+    const repeat = () => {
+      held = true
+      set(value + sign * f.tap)
+      timer = window.setTimeout(repeat, 90)
+    }
+    const b = el('button', { type: 'button', ariaLabel: `${sign > 0 ? 'More' : 'Less'}: ${f.name}` }, sign > 0 ? '+' : '−')
+    b.onpointerdown = () => {
+      held = false
+      stop()
+      timer = window.setTimeout(repeat, 400)
+    }
+    b.onpointerup = b.onpointerleave = b.onpointercancel = stop
+    b.oncontextmenu = (e) => e.preventDefault()
+    b.onclick = (e) => {
+      // A click from the keyboard has no pointer press before it.
+      if (!held || e.detail === 0) set(value + sign * f.tap)
+      held = false
+    }
+    return b
+  }
+  const less = button(-1)
+  const more = button(1)
+  input.onfocus = () => input.select()
+  input.onchange = () => set(parseFloat(input.value.replace(',', '.')))
+  input.onkeydown = (e) => {
+    if (e.key === 'Enter') input.blur()
+    if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+      e.preventDefault()
+      set(value + (e.key === 'ArrowUp' ? f.tap : -f.tap))
+    }
+  }
+  show()
+  return el('div', { className: 'tile', title: f.name }, el('span', {}, `${f.icon} ${f.label}`), el('div', { className: 'step' }, less, input, more))
+}
 
 function specPanel(): void {
   let timer = 0
@@ -273,29 +328,47 @@ function specPanel(): void {
       rebuild(!strengthOnly)
     }, 150)
   }
-  const bracing = el('input', { type: 'checkbox', checked: spec.bracing, onchange: () => change({ bracing: bracing.checked }) })
   const flexible = FLEXIBLE.includes(spec.shape)
-  // One line for whichever material was touched last; three would push the rest out of view.
+  // One line for whichever material was touched last; three would take too much room.
   const note = el('p', { className: 'note' })
   const describe = (o: { name: string; blurb: string }) => note.replaceChildren(el('b', {}, `${o.name}: `), o.blurb)
   describe(MATERIALS[spec.columns])
   const choose = (label: string, key: 'columns' | 'beams' | 'floors', options: Record<string, { icon: string; name: string; blurb: string }>) => {
+    const icon = el('i', { ariaHidden: 'true' })
+    const name = el('small', {})
+    const show = (o: { icon: string; name: string }) => {
+      icon.textContent = o.icon
+      name.textContent = o.name
+    }
+    show(options[spec[key]])
+    // The real dropdown lies invisibly over the tile, so a click anywhere opens it.
     const select = el('select', {
+      ariaLabel: label,
       onfocus: () => describe(options[select.value]),
       onchange: () => {
+        show(options[select.value])
         describe(options[select.value])
         change({ [key]: select.value })
       },
-    }, ...Object.entries(options).map(([id, o]) => el('option', { value: id, selected: id === spec[key], title: o.blurb }, `${o.icon} ${o.name}`)))
-    return el('label', { className: 'pick' }, el('span', {}, label), select)
+    }, ...Object.entries(options).map(([id, o]) => el('option', { value: id, selected: id === spec[key] }, `${o.icon} ${o.name}`)))
+    return el('label', { className: 'tile choice' }, icon, el('span', {}, label), name, select)
   }
+  const bracing = pressable('', spec.bracing, () => {
+    change({ bracing: !spec.bracing })
+    bracing.setAttribute('aria-pressed', String(spec.bracing))
+    state.textContent = spec.bracing ? 'On' : 'Off'
+  })
+  const state = el('b', {}, spec.bracing ? 'On' : 'Off')
+  bracing.className = 'tile'
+  bracing.title = 'Diagonal bracing'
+  bracing.append(el('span', {}, '╳ Bracing'), state)
   $('spec').replaceChildren(
-    choose(spec.wall[0] ? 'Walls' : 'Columns', 'columns', MATERIALS),
-    choose('Beams', 'beams', MATERIALS),
-    choose('Floors', 'floors', FLOORS),
+    el('div', { className: 'tiles three' }, choose(spec.wall[0] ? 'Walls' : 'Columns', 'columns', MATERIALS), choose('Beams', 'beams', MATERIALS), choose('Floors', 'floors', FLOORS)),
     note,
-    ...SPEC_FIELDS.filter((p) => flexible || p.key === 'strength' || p.key === 'lean').map((p) => slider(p, spec[p.key as 'storeys'], (v) => change({ [p.key]: v }))),
-    ...(flexible ? [el('label', { className: 'check' }, bracing, '╳ Diagonal bracing')] : []),
+    el('div', { className: 'tiles' },
+      ...SPEC_FIELDS.filter((f) => flexible || f.key === 'strength' || f.key === 'lean').map((f) => stepper(f, spec[f.key], (v) => change({ [f.key]: v }))),
+      ...(flexible ? [bracing] : []),
+    ),
   )
 }
 
