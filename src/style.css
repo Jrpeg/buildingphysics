@@ -59,7 +59,8 @@ button.wide { width: 100%; }
 .tools { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; }
 .tools button { padding: 6px 0 5px; font-size: 12.5px; line-height: 1.2; display: flex; flex-direction: column; align-items: center; gap: 2px; }
 .tools i { font-style: normal; font-size: 21px; line-height: 1.15; }
-#templates { grid-template-columns: repeat(3, 1fr); }
+#templates { grid-template-columns: repeat(4, 1fr); }
+#templates button { font-size: 12px; min-width: 0; }
 #about { margin: 8px 0 0; color: var(--soft); }
 #about b { display: block; font-weight: 400; color: var(--text); }
 .tool p { margin: 0 0 8px; color: var(--soft); }
@@ -126,6 +127,7 @@ button.tile b { height: 25px; font-size: 14px; line-height: 23px; }
 @media (max-width: 1180px) { .sway { display: none; } }
 @media (max-width: 1000px) {
   #left { width: 224px; }
+  #templates { grid-template-columns: repeat(3, 1fr); }
   #readout { grid-template-columns: 1fr 1fr; }
   #right { bottom: 76px; width: 240px; }
   #right { --first: 38px; }

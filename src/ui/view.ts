@@ -147,7 +147,7 @@ export class View {
       this.park = { key, group: buildScenery(b) }
       this.scene.add(this.park.group)
     }
-    const reach = Math.max(b.height, b.width * 1.5)
+    const reach = Math.max(b.top, b.width * 1.5)
     this.sun.position.set(reach * 0.9, reach * 1.5 + 30, reach * 0.75)
     this.sun.target.position.set(0, b.height * 0.4, 0)
     const cam = this.sun.shadow.camera
@@ -160,9 +160,9 @@ export class View {
     fog.far = Math.max(620, reach * 5)
     if (frameCamera) {
       // Tall, narrow screens need more distance to fit the building between the panels.
-      const d = Math.max(45, reach * 1.75) * Math.max(1, (this.host.clientWidth <= 640 ? 1.5 : 1.15) / this.camera.aspect)
-      this.controls.target.set(0, b.height * 0.43, 0)
-      this.camera.position.set(d * 0.55, b.height * 0.5 + 10, d * 0.83)
+      const d = Math.max(45, Math.max(b.top, b.width * 1.35) * 1.75) * Math.max(1, (this.host.clientWidth <= 640 ? 1.5 : 1.15) / this.camera.aspect)
+      this.controls.target.set(0, b.top * 0.43, 0)
+      this.camera.position.set(d * 0.55, Math.max(b.top * 0.5 + 10, b.width * 0.55), d * 0.83)
       this.controls.update()
     }
   }
@@ -208,9 +208,10 @@ export class View {
       return m < 0 ? null : 3 * b.members[m].a
     }
     const near = 1.5
+    // Only a plain grid has straight lines to letter.
+    const lettered = ['box', 'setback', 'wedge', 'pagoda', 'lattice', 'bundle'].includes(b.spec.shape)
     const far = 1.5 + 4.5 * scale
-    // A round tower has no straight grid lines to label.
-    for (let i = 0; i < nx && b.spec.shape !== 'ring'; i++) {
+    for (let i = 0; i < nx && lettered; i++) {
       const n = foot(i, nz - 1)
       if (n === null) continue
       const x = b.nodePos[n]
@@ -218,7 +219,7 @@ export class View {
       // On a wedge the nose is too narrow for every letter.
       if (b.spec.shape !== 'wedge' || i === 0) label(String.fromCharCode(65 + i), x, b.depth / 2 + far + 1.3 * scale)
     }
-    for (let i = 0; i < nz && b.spec.shape !== 'ring'; i++) {
+    for (let i = 0; i < nz && lettered; i++) {
       const n = foot(nx - 1, i)
       if (n === null) continue
       const z = b.nodePos[n + 2]

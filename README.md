@@ -18,7 +18,7 @@ npm run build   # type-check and build to dist/
 - `src/sim/frame.ts`: 3D frame solver. Finds the force in every column and beam, stepping through time.
 - `src/sim/capacity.ts`: how much a member can carry, including buckling and heat.
 - `src/sim/building.ts`: generates the tower and sizes its members for their materials.
-- `src/sim/layouts.ts`: tower shapes, such as the wedge, pagoda and lattice.
+- `src/sim/layouts.ts`: tower shapes, such as the wedge, dome, spires and lattice.
 - `src/sim/materials.ts`: strength, weight, toughness and heat behaviour of each material.
 - `src/sim/simulation.ts`: joins the frame solver to Rapier, which moves anything that has broken loose. Impacts feed back as loads.
 - `src/worker.ts`: runs all of that off the main thread.
@@ -39,6 +39,8 @@ Every push to `main` goes live at https://buildingphysicspri.vercel.app. Vercel 
 ## Known simplifications
 
 - The famous buildings copy the real ones' size, shape and main material, not their actual framing.
+- The tallest towers model two or three real floors as one storey.
+- The Great Pyramid is 286 giant blocks. They stay wedged after cracking, as a solid pile would.
 - Material strengths are rounded typical values.
 - Vehicles are rigid boxes. A set share of their impact energy reaches the building, standing in for crumpling. Aircraft are tuned so the Empire State Building survives a 10 t bomber, as it did in 1945.
 - The trebuchet always has the range to reach its target.
