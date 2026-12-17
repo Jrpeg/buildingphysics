@@ -10,7 +10,7 @@ import { Particles } from './particles'
 import { buildScenery, disposeGroup } from './scenery'
 import { makeSky } from './sky'
 
-const SKY = 0xc3ced4
+const SKY = 0xa6cdec
 
 /** Member load as a share of capacity, from calm to failing. */
 const STOPS: [number, THREE.Color][] = [

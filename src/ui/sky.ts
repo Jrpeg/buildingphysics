@@ -3,8 +3,8 @@ import * as THREE from 'three'
 
 const W = 2048
 const H = W / 2
-const ZENITH = [0x4f, 0x86, 0xb8]
-const CLOUD = [0xf6, 0xf7, 0xf5]
+const ZENITH = [0x2f, 0x78, 0xc4]
+const CLOUD = [0xff, 0xff, 0xff]
 
 const smooth = (a: number, b: number, x: number): number => {
   const t = Math.min(1, Math.max(0, (x - a) / (b - a)))
@@ -41,8 +41,8 @@ export function makeSky(horizon: number): THREE.Texture {
   for (let row = 0; row < H; row++) {
     const angle = ((row + 0.5) / H - 0.5) * Math.PI
     const up = Math.sin(angle)
-    const blue = up > 0 ? 1 - Math.exp(-up * 3.2) : 0
-    const cover = 0.9 * smooth(0.03, 0.16, up)
+    const blue = up > 0 ? 1 - Math.exp(-up * 5) : 0
+    const cover = 0.9 * smooth(0.01, 0.09, up)
     // Clouds lie on a flat layer overhead, so they bunch up towards the horizon.
     const reach = (2.2 * Math.cos(angle)) / (Math.max(0, up) + 0.16)
     for (let col = 0; col < W; col++) {
