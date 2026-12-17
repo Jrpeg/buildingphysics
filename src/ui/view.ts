@@ -8,6 +8,7 @@ import { GONE } from '../sim/simulation-state'
 import { makeModel } from './models'
 import { Particles } from './particles'
 import { buildScenery, disposeGroup } from './scenery'
+import { makeSky } from './sky'
 
 const SKY = 0xc3ced4
 
@@ -62,7 +63,7 @@ export class View {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping
     host.append(this.renderer.domElement)
 
-    this.scene.background = new THREE.Color(SKY)
+    this.scene.background = makeSky(SKY)
     this.scene.fog = new THREE.Fog(SKY, 220, 620)
     const pmrem = new THREE.PMREMGenerator(this.renderer)
     this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture
