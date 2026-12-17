@@ -11,7 +11,7 @@ beforeAll(() => initPhysics())
 const get = (name: string) => TEMPLATES.find((t) => t.name.startsWith(name))!.spec
 const wind = (speed: number): HazardInstance[] => [{ type: 'wind', params: { speed, dir: 0 } }]
 const quake = (pga: number): HazardInstance[] => [{ type: 'quake', params: { pga, freq: 1.5, time: 10 } }]
-const oneColumn = (s: BuildingSpec) => PRESETS.find((p) => p.name === 'Lose one column')!.hazards(s)
+const oneColumn = (s: BuildingSpec) => PRESETS.find((p) => p.name === 'Lose a column')!.hazards(s)
 
 /** Share of members still standing afterwards. */
 function left(spec: BuildingSpec, hazards: HazardInstance[], seconds = 8): number {

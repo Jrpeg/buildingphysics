@@ -2,13 +2,15 @@ import type { HazardDef, Vec3 } from './types'
 
 export const wreckingBall: HazardDef = {
   type: 'ball',
-  label: 'Wrecking ball',
-  blurb: 'Swings a steel ball on a cable into the point you click. It keeps swinging until you reset.',
+  icon: '🎳',
+  label: 'Wrecker',
+  blurb: 'Swings until you reset.',
   placement: 'part',
+  outside: true,
   params: [
-    { key: 'mass', label: 'Mass', min: 1, max: 100, step: 1, value: 20, unit: 't' },
-    { key: 'cable', label: 'Cable', min: 10, max: 60, step: 1, value: 30, unit: 'm' },
-    { key: 'angle', label: 'Pull back', min: 20, max: 90, step: 5, value: 75, unit: '°' },
+    { key: 'mass', label: '⚖️ Mass', min: 1, max: 100, step: 1, value: 20, unit: 't' },
+    { key: 'cable', label: '📏 Cable', min: 10, max: 60, step: 1, value: 30, unit: 'm' },
+    { key: 'angle', label: '📐 Pull back', min: 20, max: 90, step: 5, value: 75, unit: '°' },
   ],
   start(sim, h) {
     if (!h.target) return

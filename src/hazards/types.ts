@@ -34,10 +34,13 @@ export interface HazardInstance {
  */
 export interface HazardDef {
   type: string
+  icon: string
   label: string
   blurb: string
   /** 'part' needs a click on the building; 'none' acts on the whole structure. */
   placement: 'part' | 'none'
+  /** Comes from outside, so it can be aimed at glass. */
+  outside?: boolean
   params: ParamDef[]
   /** Runs once, when the hazard goes live. */
   start?(sim: Simulation, h: HazardInstance): void

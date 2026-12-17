@@ -2,13 +2,14 @@ import type { HazardDef } from './types'
 
 export const earthquake: HazardDef = {
   type: 'quake',
-  label: 'Earthquake',
-  blurb: 'Shakes the ground. Tall buildings suffer most when the shaking is slow enough to match their own sway.',
+  icon: '🌍',
+  label: 'Quake',
+  blurb: 'Slow shaking hurts tall buildings most.',
   placement: 'none',
   params: [
-    { key: 'pga', label: 'Peak shaking', min: 0.05, max: 2, step: 0.05, value: 0.5, unit: 'g' },
-    { key: 'freq', label: 'Frequency', min: 0.1, max: 5, step: 0.1, value: 0.6, unit: 'Hz' },
-    { key: 'time', label: 'Duration', min: 5, max: 60, step: 5, value: 20, unit: 's' },
+    { key: 'pga', label: '📈 Strength', min: 0.05, max: 2, step: 0.05, value: 0.5, unit: 'g' },
+    { key: 'freq', label: '〰️ Shakes', min: 0.1, max: 5, step: 0.1, value: 0.6, unit: 'Hz' },
+    { key: 'time', label: '⏱️ Lasts', min: 5, max: 60, step: 5, value: 20, unit: 's' },
   ],
   step(sim, h, t) {
     const { pga, freq, time } = h.params

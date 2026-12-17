@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Building Physics</title>
-    <meta name="description" content="Build a steel tower, choose how to break it, and watch the loads decide how it falls." />
+    <meta name="description" content="Pick a famous building, choose how to break it, and watch the loads decide how it falls." />
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path d='M4 15V3l8-2v14z' fill='%23ff5a14'/><path d='M4 7h8M4 11h8' stroke='%231b2024' stroke-width='1.5'/></svg>" />
   </head>
   <body>
@@ -12,8 +12,7 @@
 
     <aside id="left" class="panel">
       <header>
-        <h1>Building Physics</h1>
-        <p>Pick a way to break the tower, then run it.</p>
+        <h1>🏗️ Building Physics</h1>
       </header>
       <details id="gallery">
         <summary><span id="current"></span></summary>
@@ -26,15 +25,15 @@
         <div id="tool" class="tool"></div>
       </section>
       <section>
-        <h2>This run <button id="clear" class="link">Clear</button></h2>
-        <ul id="scenario" class="list"></ul>
-      </section>
-      <section>
-        <h2>Scenarios <button id="save" class="link">Save this run</button></h2>
+        <h2>This run <span><button id="save" class="link">💾 Save</button> <button id="clear" class="link">🗑️ Clear</button></span></h2>
         <form id="saveform" hidden>
           <input id="savename" maxlength="40" placeholder="Name" aria-label="Scenario name" required />
           <button>Save</button>
         </form>
+        <ul id="scenario" class="list"></ul>
+      </section>
+      <section>
+        <h2>Scenarios</h2>
         <ul id="presets" class="list picks"></ul>
       </section>
     </aside>
@@ -50,17 +49,17 @@
         <ol id="log" class="log"></ol>
       </section>
       <details id="building">
-        <summary>Building settings</summary>
+        <summary>⚙️ Building</summary>
         <div id="spec"></div>
       </details>
     </aside>
 
     <nav id="transport" class="panel" aria-label="Simulation controls">
       <button id="run" class="primary">Run</button>
-      <button id="reset">Reset</button>
+      <button id="reset">↺ Reset</button>
       <div class="seg" id="speeds" role="group" aria-label="Speed"></div>
       <div class="seg" id="modes" role="group" aria-label="View"></div>
-      <label class="sway">Show sway <select id="exaggerate"><option value="1">true size</option><option value="10">×10</option><option value="50">×50</option></select></label>
+      <label class="sway">〰️ Sway <select id="exaggerate"><option value="1">×1</option><option value="10">×10</option><option value="50">×50</option></select></label>
     </nav>
     <div id="tip" role="status" hidden></div>
     <script type="module" src="/src/main.ts"></script>

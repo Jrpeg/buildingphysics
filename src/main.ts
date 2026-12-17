@@ -43,7 +43,7 @@ function rebuild(frameCamera = false, run = false): void {
   last = null
   shownTime = 0
   phase = run ? 'running' : 'ready'
-  $('log').replaceChildren(el('li', { className: 'empty' }, 'Nothing has failed yet.'))
+  $('log').replaceChildren(el('li', { className: 'empty' }, '✅ All holding'))
   logCount = 0
   send({ type: 'build', id: ++buildId, spec, hazards, run })
   refresh()
@@ -72,11 +72,11 @@ worker.onmessage = (e: MessageEvent<FrameMessage>) => {
   view.setFrame(last)
   readout()
   if (phase === 'ready' && last.stats.maxUtil > 1)
-    $('log').replaceChildren(el('li', { className: 'empty' }, `Too weak to stand: its own weight loads it to ${Math.round(last.stats.maxUtil * 100)}% of capacity. It will fail as soon as you press Run.`))
+    $('log').replaceChildren(el('li', { className: 'empty' }, `⚠️ Too weak to stand: ${Math.round(last.stats.maxUtil * 100)}% loaded by its own weight.`))
   appendLog(last)
 }
 worker.onerror = (e) => {
-  $('log').replaceChildren(el('li', { className: 'empty' }, `The simulation stopped: ${e.message || 'unknown error'}. Press Reset to start again.`))
+  $('log').replaceChildren(el('li', { className: 'empty' }, `⚠️ Stopped: ${e.message || 'unknown error'}. Press Reset.`))
 }
 
 function animate(): void {
@@ -111,10 +111,15 @@ function pressable(label: string, on: boolean, click: () => void): HTMLButtonEle
 }
 
 function refresh(): void {
-  $('tools').replaceChildren(...HAZARDS.map((h) => pressable(h.label, tool === h, () => {
-    tool = tool === h ? null : h
-    refresh()
-  })))
+  $('tools').replaceChildren(...HAZARDS.map((h) => {
+    const b = pressable('', tool === h, () => {
+      tool = tool === h ? null : h
+      refresh()
+    })
+    b.title = h.blurb
+    b.append(el('i', { ariaHidden: 'true' }, h.icon), h.label)
+    return b
+  }))
   const box = $('tool')
   box.replaceChildren()
   if (tool) {
@@ -125,24 +130,24 @@ function refresh(): void {
       values[t.type][p.key] = Math.min(values[t.type][p.key], max)
       box.append(slider({ ...p, max }, values[t.type][p.key], (v) => (values[t.type][p.key] = v)))
     }
-    if (t.placement === 'part') box.append(el('p', { className: 'hint' }, phase === 'ready' ? 'Click the building to place it.' : 'Click the building to use it now.'))
-    else box.append(el('button', { className: 'wide', onclick: () => addHazard({ type: t.type, params: { ...values[t.type] } }) }, phase === 'ready' ? 'Add to this run' : 'Start now'))
+    if (t.placement === 'part') box.append(el('p', { className: 'hint' }, phase === 'ready' ? '👆 Click the building to aim' : '👆 Click the building to launch'))
+    else box.append(el('button', { className: 'wide', onclick: () => addHazard({ type: t.type, params: { ...values[t.type] } }) }, phase === 'ready' ? '➕ Add' : '▶ Start now'))
   }
   const aiming = tool?.placement === 'part'
   $('view').classList.toggle('aim', aiming)
-  view.setGlassDim(aiming && tool!.type !== 'projectile' && tool!.type !== 'ball')
+  view.setGlassDim(aiming && !tool!.outside)
   view.setMarkers(phase === 'ready' ? hazards : [])
 
   scenarioList()
   presetList()
-  $('run').textContent = phase === 'running' ? 'Pause' : phase === 'paused' ? 'Resume' : 'Run'
+  $('run').textContent = phase === 'running' ? '❚❚ Pause' : '▶ Run'
 }
 
 function scenarioList(): void {
   const ul = $('scenario')
   $('clear').hidden = !hazards.length
   $('save').hidden = !hazards.length
-  if (!hazards.length) return ul.replaceChildren(el('li', { className: 'empty' }, 'No hazards yet. Choose one above or load a scenario.'))
+  if (!hazards.length) return ul.replaceChildren(el('li', { className: 'empty' }, 'Pick a hazard above ☝️'))
   // Identical hazards, such as a row of charges, share a line.
   const rows = new Map<string, HazardInstance[]>()
   for (const h of hazards) {
@@ -154,9 +159,9 @@ function scenarioList(): void {
     const h = list[0]
     const def = hazardByType.get(h.type)!
     const where = h.target && list.length === 1 ? building.parts[h.target.part]?.label : ''
-    const facts = def.params.filter((p) => p.key !== 'delay' || h.params.delay > 0).map((p) => (p.unit ? `${h.params[p.key]}${p.unit === '°' ? '' : ' '}${p.unit}` : `${p.label.toLowerCase()} ${h.params[p.key]}`)).slice(0, 3)
+    const facts = def.params.filter((p) => p.key !== 'delay' || h.params.delay > 0).map((p) => (p.unit ? `${h.params[p.key]}${p.unit === '°' ? '' : ' '}${p.unit}` : `${p.label} ${h.params[p.key]}`)).slice(0, 3)
     const detail = [where, h.at !== undefined ? `at ${h.at.toFixed(1)} s` : '', ...(list.length === 1 ? facts : [])].filter(Boolean).join(', ')
-    return el('li', {}, el('span', {}, def.label + (list.length > 1 ? ` × ${list.length}` : ''), el('small', {}, detail)), el('button', {
+    return el('li', {}, el('span', {}, `${def.icon} ${def.label}` + (list.length > 1 ? ` × ${list.length}` : ''), el('small', {}, detail)), el('button', {
       className: 'link',
       ariaLabel: `Remove ${def.label}`,
       onclick: () => {
@@ -165,7 +170,7 @@ function scenarioList(): void {
         if (phase === 'ready') refresh()
         else rebuild()
       },
-    }, 'Remove'))
+    }, '✕'))
   }))
 }
 
@@ -189,7 +194,7 @@ function store(list: Saved[]): void {
 function presetList(): void {
   const mine = saved()
   $('presets').replaceChildren(
-    ...PRESETS.map((p) => el('li', {}, el('button', { className: 'load', onclick: () => loadPreset(p.name) }, p.name, el('small', {}, p.blurb)))),
+    ...PRESETS.map((p) => el('li', {}, el('button', { className: 'load', title: p.blurb, onclick: () => loadPreset(p.name) }, `${p.icon} ${p.name}`))),
     ...mine.map((s, i) => el('li', {},
       el('button', {
         className: 'load',
@@ -202,8 +207,9 @@ function presetList(): void {
           specPanel()
           rebuild(true)
         },
-      }, s.name, el('small', {}, `Saved, ${s.building ?? 'Office tower'}`)),
-      el('button', { className: 'link', ariaLabel: `Delete ${s.name}`, onclick: () => (store(mine.filter((_, k) => k !== i)), presetList()) }, 'Delete'),
+        title: s.building ?? 'Office tower',
+      }, `💾 ${s.name}`),
+      el('button', { className: 'link', ariaLabel: `Delete ${s.name}`, onclick: () => (store(mine.filter((_, k) => k !== i)), presetList()) }, '✕'),
     )),
   )
 }
@@ -216,10 +222,10 @@ function loadPreset(name: string): void {
 }
 
 function gallery(): void {
-  $('current').replaceChildren(template.name, el('small', {}, template.facts))
+  $('current').replaceChildren(`${template.icon} ${template.name}`, el('small', {}, template.facts))
   $('about').textContent = template.blurb
   $('templates').replaceChildren(...TEMPLATES.map((t) => {
-    const b = el('button', { className: 'load', onclick: () => loadTemplate(t) }, t.name, el('small', {}, t.facts))
+    const b = el('button', { className: 'load', onclick: () => loadTemplate(t) }, `${t.icon} ${t.name}`, el('small', {}, t.facts))
     b.setAttribute('aria-current', String(t === template))
     return el('li', {}, b)
   }))
@@ -238,13 +244,13 @@ function loadTemplate(t: Template): void {
 /** Settings that only make sense when the shape can stretch. */
 const FLEXIBLE = ['box', 'setback', 'wedge']
 const SPEC_FIELDS: ParamDef[] = [
-  { key: 'storeys', label: 'Storeys', min: 2, max: 48, step: 1, value: 0, unit: '' },
-  { key: 'nx', label: 'Columns across', min: 2, max: 8, step: 1, value: 0, unit: '' },
-  { key: 'nz', label: 'Columns deep', min: 2, max: 8, step: 1, value: 0, unit: '' },
-  { key: 'bay', label: 'Column spacing', min: 4, max: 10, step: 0.1, value: 0, unit: 'm' },
-  { key: 'storeyH', label: 'Storey height', min: 3, max: 8, step: 0.05, value: 0, unit: 'm' },
-  { key: 'strength', label: 'Strength against design', min: 0.5, max: 2, step: 0.05, value: 0, unit: '×' },
-  { key: 'lean', label: 'Lean', min: 0, max: 25, step: 0.5, value: 0, unit: '°' },
+  { key: 'storeys', label: '🏢 Storeys', min: 2, max: 48, step: 1, value: 0, unit: '' },
+  { key: 'nx', label: '↔️ Columns wide', min: 2, max: 8, step: 1, value: 0, unit: '' },
+  { key: 'nz', label: '↗️ Columns deep', min: 2, max: 8, step: 1, value: 0, unit: '' },
+  { key: 'bay', label: '📏 Spacing', min: 4, max: 10, step: 0.1, value: 0, unit: 'm' },
+  { key: 'storeyH', label: '↕️ Storey height', min: 3, max: 8, step: 0.05, value: 0, unit: 'm' },
+  { key: 'strength', label: '💪 Strength', min: 0.5, max: 2, step: 0.05, value: 0, unit: '×' },
+  { key: 'lean', label: '📐 Lean', min: 0, max: 25, step: 0.5, value: 0, unit: '°' },
 ]
 
 function specPanel(): void {
@@ -262,22 +268,22 @@ function specPanel(): void {
   }
   const bracing = el('input', { type: 'checkbox', checked: spec.bracing, onchange: () => change({ bracing: bracing.checked }) })
   const flexible = FLEXIBLE.includes(spec.shape)
-  const choose = (label: string, key: 'columns' | 'beams' | 'floors', options: Record<string, { name: string; blurb?: string }>) => {
-    const note = el('small', {}, options[spec[key]].blurb ?? '')
+  const choose = (label: string, key: 'columns' | 'beams' | 'floors', options: Record<string, { icon: string; name: string; blurb?: string }>) => {
     const select = el('select', {
+      title: options[spec[key]].blurb ?? '',
       onchange: () => {
-        note.textContent = options[select.value].blurb ?? ''
+        select.title = options[select.value].blurb ?? ''
         change({ [key]: select.value })
       },
-    }, ...Object.entries(options).map(([id, o]) => el('option', { value: id, selected: id === spec[key] }, o.name)))
-    return el('label', { className: 'pick' }, el('span', {}, label), select, ...(options[spec[key]].blurb ? [note] : []))
+    }, ...Object.entries(options).map(([id, o]) => el('option', { value: id, selected: id === spec[key], title: o.blurb ?? '' }, `${o.icon} ${o.name}`)))
+    return el('label', { className: 'pick' }, el('span', {}, label), select)
   }
   $('spec').replaceChildren(
     choose(spec.wall[0] ? 'Walls' : 'Columns', 'columns', MATERIALS),
     choose('Beams', 'beams', MATERIALS),
     choose('Floors', 'floors', FLOORS),
     ...SPEC_FIELDS.filter((p) => flexible || p.key === 'strength' || p.key === 'lean').map((p) => slider(p, spec[p.key as 'storeys'], (v) => change({ [p.key]: v }))),
-    ...(flexible ? [el('label', { className: 'check' }, bracing, 'Diagonal bracing on each face')] : []),
+    ...(flexible ? [el('label', { className: 'check' }, bracing, '╳ Diagonal bracing')] : []),
   )
 }
 
@@ -285,12 +291,12 @@ function readout(): void {
   if (!last) return
   const s = last.stats
   const cells: [string, string, boolean?][] = [
-    ['Time', `${s.time.toFixed(1)} s`],
-    ['Running at', phase === 'running' ? `${last.rate.toFixed(last.rate < 0.95 ? 2 : 1)}×` : '–'],
-    ['Worst load', s.standing ? `${Math.round(Math.min(s.maxUtil, 9.99) * 100)}%` : '–', s.maxUtil > 0.85],
-    ['Roof sway', s.standing ? (s.sway < 0.995 ? `${Math.round(s.sway * 100)} cm` : `${s.sway.toFixed(1)} m`) : '–'],
-    ['Members failed', String(s.failed), s.failed > 0],
-    ['Still standing', `${Math.round((100 * s.standing) / s.members)}%`, s.standing < s.members * 0.9],
+    ['⏱️ Time', `${s.time.toFixed(1)} s`],
+    ['⏩ Speed', phase === 'running' ? `${last.rate.toFixed(last.rate < 0.95 ? 2 : 1)}×` : '–'],
+    ['🏋️ Peak load', s.standing ? `${Math.round(Math.min(s.maxUtil, 9.99) * 100)}%` : '–', s.maxUtil > 0.85],
+    ['〰️ Sway', s.standing ? (s.sway < 0.995 ? `${Math.round(s.sway * 100)} cm` : `${s.sway.toFixed(1)} m`) : '–'],
+    ['💥 Broken', String(s.failed), s.failed > 0],
+    ['🏢 Standing', `${Math.round((100 * s.standing) / s.members)}%`, s.standing < s.members * 0.9],
   ]
   $('readout').replaceChildren(...cells.map(([k, v, hot]) => el('div', {}, el('span', {}, k), el('b', { className: hot ? 'hot' : '' }, v))))
 }
@@ -304,7 +310,7 @@ function appendLog(f: FrameMessage): void {
   const room = 200 - logCount
   ol.append(...f.log.slice(0, Math.max(0, room)).map((l) => el('li', {}, el('time', {}, `${l.t.toFixed(2)}`), el('span', {}, l.label, el('small', {}, l.cause)))))
   logCount += f.log.length
-  if (room > 0 && logCount >= 200) ol.append(el('li', { className: 'empty' }, 'Showing the first 200.'))
+  if (room > 0 && logCount >= 200) ol.append(el('li', { className: 'empty' }, 'First 200 shown'))
 }
 
 // ---- Pointer ---------------------------------------------------------------
@@ -316,7 +322,7 @@ function act(hit: Hit): void {
   if (tool?.placement !== 'part') return
   addHazard({ type: tool.type, params: { ...values[tool.type] }, target: { part: hit.part, point: hit.point, from: view.camera.position.toArray() } })
 }
-const pickAt = (x: number, y: number) => view.pick(x, y, tool?.type === 'projectile' || tool?.type === 'ball' || !tool)
+const pickAt = (x: number, y: number) => view.pick(x, y, !tool || !!tool.outside)
 
 view.canvas.addEventListener('pointerdown', (e) => (down = e.button === 0 ? [e.clientX, e.clientY] : null))
 view.canvas.addEventListener('pointerup', (e) => {
@@ -335,7 +341,7 @@ setInterval(() => {
   if (!hit || !hover) return
   const p = building.parts[hit.part]
   const member = p.kind === 'column' || p.kind === 'beam' || p.kind === 'brace'
-  const note = last?.state[hit.part] ? 'Broken loose' : member && last ? `Carrying ${Math.round(last.util[hit.part] * 100)}% of its capacity` : ''
+  const note = last?.state[hit.part] ? '💥 Broken loose' : member && last ? `🏋️ ${Math.round(last.util[hit.part] * 100)}% loaded` : ''
   tip.replaceChildren(p.label, el('small', {}, note))
   tip.style.left = `${Math.min(hover[0] + 16, innerWidth - 240)}px`
   tip.style.top = `${hover[1] + 16}px`
@@ -366,12 +372,12 @@ $('exaggerate').onchange = () => send({ type: 'exaggerate', value: +$<HTMLSelect
 
 let speed = 1
 function segments(): void {
-  $('speeds').replaceChildren(...[0.1, 0.25, 0.5, 1].map((v) => pressable(v === 1 ? 'Real time' : `${v}×`, speed === v, () => {
+  $('speeds').replaceChildren(...[0.1, 0.25, 0.5, 1].map((v) => pressable(`${v}×`, speed === v, () => {
     speed = v
     send({ type: 'speed', speed })
     segments()
   })))
-  $('modes').replaceChildren(...(['Building', 'Loads'] as const).map((m) => pressable(m, view.stress === (m === 'Loads'), () => {
+  $('modes').replaceChildren(...(['Building', 'Loads'] as const).map((m) => pressable(m === 'Loads' ? '🌡️ Loads' : '🏢 Building', view.stress === (m === 'Loads'), () => {
     view.setStress(m === 'Loads')
     $('legend').hidden = !view.stress
     segments()

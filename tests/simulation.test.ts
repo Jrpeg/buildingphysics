@@ -42,14 +42,14 @@ describe('tower', () => {
   })
 
   it('survives losing one corner column, but not when badly under-designed', () => {
-    const ok = play(scenario('Lose one column'), 6)
+    const ok = play(scenario('Lose a column'), 6)
     expect(ok.standing).toBe(ok.members - 1)
-    const weak = play(scenario('Lose one column', spec({ storeys: 20, strength: 0.5 })), 6)
+    const weak = play(scenario('Lose a column', spec({ storeys: 20, strength: 0.5 })), 6)
     expect(weak.failed).toBeGreaterThan(5)
   }, 60000)
 
   it('comes down when every ground column is cut', () => {
-    const sim = scenario('Controlled demolition')
+    const sim = scenario('Demolition')
     const s = play(sim, 12)
     expect(s.standing).toBeLessThan(s.members * 0.1)
     for (let i = 0; i < sim.b.parts.length; i++) if (sim.state[i] === 1) expect(sim.worldPos(i)[1]).toBeGreaterThan(-2)
@@ -60,7 +60,7 @@ describe('tower', () => {
     const before = sim.frame.u.slice()
     sim.spawnBall([3, 7.95, 3], 3000, [0, 0, 0])
     play(sim, 3)
-    const ball = sim.ballViews()[0]
+    const ball = sim.props()[0]
     expect(ball.pos[1]).toBeGreaterThan(7)
     const roof = [0, 1, 2, 3].map((k) => sim.b.panels.at(-5)!.nodes[k])
     const drop = roof.reduce((s, n) => s + sim.frame.u[6 * n + 1] - before[6 * n + 1], 0)
@@ -68,8 +68,8 @@ describe('tower', () => {
   })
 
   it('the same scenario plays out the same way twice', () => {
-    const a = play(scenario('Knock out one side'), 5)
-    const b = play(scenario('Knock out one side'), 5)
+    const a = play(scenario('Lose one side'), 5)
+    const b = play(scenario('Lose one side'), 5)
     expect([a.failed, a.standing]).toEqual([b.failed, b.standing])
   }, 120000)
 })

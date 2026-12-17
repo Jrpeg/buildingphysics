@@ -21,7 +21,7 @@ function post() {
   sim.writePoses(poses, exaggerate)
   const state = sim.state.slice()
   const util = sim.util.slice()
-  const msg: FrameMessage = { id, poses, state, util, balls: sim.ballViews(), stats: sim.stats(), effects: sim.effects, log: sim.log.slice(logged), rate }
+  const msg: FrameMessage = { id, poses, state, util, props: sim.props(), stats: sim.stats(), effects: sim.effects, log: sim.log.slice(logged), rate }
   logged = sim.log.length
   sim.effects = []
   postMessage(msg, { transfer: [poses.buffer, state.buffer, util.buffer] })

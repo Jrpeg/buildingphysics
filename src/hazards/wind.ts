@@ -2,12 +2,13 @@ import type { HazardDef } from './types'
 
 export const wind: HazardDef = {
   type: 'wind',
+  icon: '🌪️',
   label: 'Wind',
-  blurb: 'Pushes on the whole façade, harder with height, with gusts. A severe hurricane is about 70 m/s.',
+  blurb: '70 m/s is a severe hurricane.',
   placement: 'none',
   params: [
-    { key: 'speed', label: 'Speed at 10 m', min: 10, max: 200, step: 5, value: 60, unit: 'm/s' },
-    { key: 'dir', label: 'Direction', min: 0, max: 345, step: 15, value: 0, unit: '°' },
+    { key: 'speed', label: '💨 Speed', min: 10, max: 200, step: 5, value: 60, unit: 'm/s' },
+    { key: 'dir', label: '🧭 From', min: 0, max: 345, step: 15, value: 0, unit: '°' },
   ],
   step(sim, h, t) {
     const gust = 1 + 0.18 * Math.sin(t * 1.7) + 0.1 * Math.sin(t * 4.1 + 1)

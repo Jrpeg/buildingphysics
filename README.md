@@ -40,6 +40,9 @@ Every push to `main` goes live at https://buildingphysicspri.vercel.app. Vercel 
 
 - The famous buildings copy the real ones' size, shape and main material, not their actual framing.
 - Material strengths are rounded typical values.
+- Vehicles are rigid boxes. A set share of their impact energy reaches the building, standing in for crumpling. Aircraft are tuned so the Empire State Building survives a 10 t bomber, as it did in 1945.
+- The trebuchet always has the range to reach its target.
+- The park and roads are scenery. Nothing collides with them.
 - In brick, stone and plain concrete, beams rest on their supports rather than being fixed to them.
 
 - Members are elastic until they break. An allowance for plastic bending is built into their capacity.

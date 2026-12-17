@@ -1,6 +1,6 @@
 import type { HazardInstance } from './hazards'
 import type { BuildingSpec } from './sim/building'
-import type { BallView, Effect, LogEntry, Stats } from './sim/simulation'
+import type { Effect, LogEntry, PropView, Stats } from './sim/simulation'
 
 export type ToWorker =
   | { type: 'build'; id: number; spec: BuildingSpec; hazards: HazardInstance[]; run: boolean }
@@ -15,7 +15,7 @@ export interface FrameMessage {
   poses: Float32Array
   state: Uint8Array
   util: Float32Array
-  balls: BallView[]
+  props: PropView[]
   stats: Stats
   effects: Effect[]
   /** Failures since the previous frame. */

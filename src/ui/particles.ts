@@ -84,6 +84,16 @@ export class Particles {
         for (let k = 0; k < 16; k++) this.add(e.pos, s * 0.5, [0, 2, 0], s * 5, [0.05, 0.048, 0.045], 0.5, s * 1.2, 3, 1.4, 2)
         continue
       }
+      if (e.type === 'flame') {
+        for (let k = 0; k < 3; k++) this.add(e.pos, e.size, [0, 0, 0], 4, [1, 0.5, 0.14], 0.8, e.size * 2.2, 0.4, -1.5, 1)
+        this.add(e.pos, e.size, [0, 1, 0], 3, [0.16, 0.14, 0.13], 0.4, e.size * 2, 2.5, 1.5, 1)
+        continue
+      }
+      if (e.type === 'smoke') {
+        this.add(e.pos, e.size, [1.5, 6, 0.6], 2.5, [0.05, 0.048, 0.045], 0.5, e.size * 1.4, 6, 1.6, 0.25)
+        this.add(e.pos, e.size * 1.5, [0, 3, 0], 2, [1, 0.45, 0.12], 0.7, e.size * 0.8, 0.6, -0.5, 1)
+        continue
+      }
       if (Math.random() > keep) continue
       if (e.type === 'glass') for (let k = 0; k < 9; k++) this.add(e.pos, 4, [0, 0, 0], 4, [0.72, 0.87, 0.9], 0.95, 0.28, 2.6, 0, 0.1)
       else for (let k = 0; k < 4; k++) this.add(e.pos, 4, [0, 0.8, 0], 8 + e.size * 6, [0.27, 0.245, 0.215], 0.5, 2.4 * e.size + 2, 7, 1.5, 0.9)
@@ -107,7 +117,7 @@ export class Particles {
       }
       if (shard) this.vel[3 * i + 1] -= 9.81 * dt
       if (this.pos[3 * i + 1] < 0.1) this.pos[3 * i + 1] = 0.1
-      this.size[i] += this.grow[i] * dt
+      this.size[i] = Math.max(0, this.size[i] + this.grow[i] * dt)
       const fade = this.life[i] / this.span[i]
       if (!shard && fade < 0.8) this.look[4 * i + 3] *= Math.exp((-1.4 * dt) / this.span[i] / Math.max(0.15, fade))
     }

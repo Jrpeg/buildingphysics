@@ -2,6 +2,7 @@ import { buildBuilding, type Building, type BuildingSpec } from './sim/building'
 import type { HazardInstance, Vec3 } from './hazards'
 
 export interface Preset {
+  icon: string
   name: string
   blurb: string
   hazards(spec: BuildingSpec): HazardInstance[]
@@ -30,7 +31,8 @@ function columnPicker(b: Building) {
 
 export const PRESETS: Preset[] = [
   {
-    name: 'Controlled demolition',
+    icon: '🧨',
+    name: 'Demolition',
     blurb: 'Charges on two storeys, fired row by row.',
     hazards(spec) {
       const b = buildBuilding(spec)
@@ -39,12 +41,14 @@ export const PRESETS: Preset[] = [
     },
   },
   {
-    name: 'Lose one column',
+    icon: '✂️',
+    name: 'Lose a column',
     blurb: 'A tough frame bridges the gap. A brittle one cannot.',
     hazards: (spec) => [columnPicker(buildBuilding(spec))('cut', 1, 0, spec.nz - 1, { delay: 1 })],
   },
   {
-    name: 'Knock out one side',
+    icon: '🪓',
+    name: 'Lose one side',
     blurb: 'Removes one row of columns. Can the next row take the load?',
     hazards(spec) {
       const b = buildBuilding(spec)
@@ -53,18 +57,36 @@ export const PRESETS: Preset[] = [
     },
   },
   {
+    icon: '🎳',
     name: 'Wrecking ball',
     blurb: '60 tonnes into the third storey.',
     hazards: (spec) => [columnPicker(buildBuilding(spec))('ball', 3, 1, spec.nz - 1, { mass: 60, cable: 40, angle: 85 })],
   },
   {
+    icon: '🌍',
     name: 'Earthquake',
     blurb: 'Slow, heavy shaking near the tower’s own sway.',
     hazards: () => [{ type: 'quake', params: { pga: 1, freq: 0.5, time: 25 } }],
   },
   {
+    icon: '🔥',
     name: 'Tower fire',
     blurb: 'Heat on three storeys weakens the frame until it gives way.',
     hazards: (spec) => [{ type: 'fire', params: { storey: Math.max(1, Math.round(spec.storeys * 0.65)), floors: 3, peak: 900, time: 10 } }],
+  },
+  {
+    icon: '☄️',
+    name: 'Meteor strike',
+    blurb: 'Six metres of rock into the upper floors.',
+    hazards: (spec) => [columnPicker(buildBuilding(spec))('meteor', Math.round(spec.storeys * 0.7), 1, spec.nz - 1, { size: 6, speed: 200 })],
+  },
+  {
+    icon: '🏰',
+    name: 'Siege',
+    blurb: 'Two trebuchets, one wall.',
+    hazards(spec) {
+      const on = columnPicker(buildBuilding(spec))
+      return [0, spec.nx - 1].map((ix) => on('trebuchet', 3, ix, spec.nz - 1, { mass: 1000, shots: 12 }))
+    },
   },
 ]

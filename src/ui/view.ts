@@ -5,7 +5,9 @@ import type { HazardInstance, Vec3 } from '../hazards'
 import type { FrameMessage } from '../protocol'
 import { KINDS, SLAB_T, type Building, type PartKind } from '../sim/building'
 import { GONE } from '../sim/simulation-state'
+import { makeModel } from './models'
 import { Particles } from './particles'
+import { buildScenery, disposeGroup } from './scenery'
 
 const SKY = 0xc3ced4
 
@@ -26,7 +28,7 @@ function loadColor(u: number): THREE.Color {
 export interface Hit { part: number; point: Vec3 }
 
 export class View {
-  readonly camera = new THREE.PerspectiveCamera(42, 1, 0.5, 1500)
+  readonly camera = new THREE.PerspectiveCamera(42, 1, 0.5, 4000)
   readonly controls: OrbitControls
   readonly particles = new Particles()
   stress = false
@@ -35,7 +37,10 @@ export class View {
   private readonly sun = new THREE.DirectionalLight(0xfff1dc, 3)
   private readonly site = new THREE.Group()
   private readonly markers = new THREE.Group()
-  private readonly balls = new THREE.Group()
+  private readonly props = new THREE.Group()
+  private readonly cable = new THREE.CylinderGeometry(0.07, 0.07, 1, 6)
+  private readonly cableMat = new THREE.MeshStandardMaterial({ color: 0x22272b })
+  private park: { key: string; group: THREE.Group } | null = null
   private readonly outline: THREE.LineSegments
   private meshes = new Map<PartKind, { mesh: THREE.InstancedMesh; parts: number[] }>()
   private b: Building | null = null
@@ -61,18 +66,10 @@ export class View {
     this.sun.shadow.normalBias = 0.15
     this.scene.add(this.sun, this.sun.target, new THREE.HemisphereLight(0xdfe9ee, 0x8a8378, 0.9))
 
-    const ground = new THREE.Mesh(new THREE.CircleGeometry(700, 64), new THREE.MeshStandardMaterial({ color: 0x9b9c95, roughness: 1, envMapIntensity: 0.3 }))
-    ground.rotation.x = -Math.PI / 2
-    ground.receiveShadow = true
-    const grid = new THREE.GridHelper(400, 40, 0x7d7f7a, 0x8b8d87)
-    grid.position.y = 0.03
-    ;(grid.material as THREE.Material).transparent = true
-    ;(grid.material as THREE.Material).opacity = 0.45
-
     this.outline = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 1, 1)), new THREE.LineBasicMaterial({ color: 0xff5a14, depthTest: false }))
     this.outline.visible = false
     this.outline.renderOrder = 10
-    this.scene.add(ground, grid, this.site, this.markers, this.balls, this.outline, this.particles.points)
+    this.scene.add(this.site, this.markers, this.props, this.outline, this.particles.points)
 
     this.controls = new OrbitControls(this.camera, this.renderer.domElement)
     this.controls.enableDamping = true
@@ -92,6 +89,9 @@ export class View {
     if (!w || !h) return
     this.renderer.setSize(w, h)
     this.camera.aspect = w / h
+    // On phones the controls cover the lower half, so centre the view in what is left.
+    if (w <= 640) this.camera.setViewOffset(w, h, 0, h * 0.16, w, h)
+    else this.camera.clearViewOffset()
     this.camera.updateProjectionMatrix()
     this.particles.resize(h * this.renderer.getPixelRatio(), this.camera.fov)
   }
@@ -131,6 +131,15 @@ export class View {
       this.meshes.set(kind, { mesh, parts })
     }
     this.drawSite(b)
+    const key = `${b.width}/${b.depth}`
+    if (this.park?.key !== key) {
+      if (this.park) {
+        this.scene.remove(this.park.group)
+        disposeGroup(this.park.group)
+      }
+      this.park = { key, group: buildScenery(b) }
+      this.scene.add(this.park.group)
+    }
     const reach = Math.max(b.height, b.width * 1.5)
     this.sun.position.set(reach * 0.9, reach * 1.5 + 30, reach * 0.75)
     this.sun.target.position.set(0, b.height * 0.4, 0)
@@ -138,12 +147,13 @@ export class View {
     const s = reach * 0.8 + 20
     Object.assign(cam, { left: -s, right: s, top: s, bottom: -s, near: 1, far: reach * 4 + 100 })
     cam.updateProjectionMatrix()
-    this.controls.maxDistance = Math.max(420, reach * 3)
+    this.controls.maxDistance = Math.max(420, reach * 4.5)
     const fog = this.scene.fog as THREE.Fog
     fog.near = Math.max(220, reach * 2)
     fog.far = Math.max(620, reach * 5)
     if (frameCamera) {
-      const d = Math.max(45, reach * 1.75)
+      // Tall, narrow screens need more distance to fit the building between the panels.
+      const d = Math.max(45, reach * 1.75) * Math.max(1, 1.15 / this.camera.aspect)
       this.controls.target.set(0, b.height * 0.43, 0)
       this.camera.position.set(d * 0.55, b.height * 0.5 + 10, d * 0.83)
       this.controls.update()
@@ -231,29 +241,44 @@ export class View {
       mesh.instanceMatrix.needsUpdate = true
     }
     this.particles.emit(f.effects)
-    this.drawBalls(f)
+    this.drawProps(f)
     this.recolor()
   }
 
-  private drawBalls(f: FrameMessage): void {
-    while (this.balls.children.length > f.balls.length) this.balls.remove(this.balls.children[this.balls.children.length - 1])
-    f.balls.forEach((ball, i) => {
-      let g = this.balls.children[i]
-      if (!g) {
-        g = new THREE.Group()
-        const sphere = new THREE.Mesh(new THREE.SphereGeometry(1, 32, 20), new THREE.MeshStandardMaterial({ color: 0x22272b, roughness: 0.45, metalness: 0.7 }))
-        sphere.castShadow = true
-        const cable = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 1, 6), new THREE.MeshStandardMaterial({ color: 0x22272b }))
-        g.add(sphere, cable)
-        this.balls.add(g)
+  private drawProps(f: FrameMessage): void {
+    const { children } = this.props
+    const drop = (o: THREE.Object3D) => {
+      this.props.remove(o)
+      o.traverse((m) => (m as THREE.Mesh).geometry?.dispose())
+    }
+    while (children.length > f.props.length) drop(children[children.length - 1])
+    f.props.forEach((p, i) => {
+      let g = children[i]
+      if (g?.name !== p.kind) {
+        const made = new THREE.Group()
+        made.name = p.kind
+        const cable = new THREE.Mesh(this.cable, this.cableMat)
+        made.add(makeModel(p.kind), cable)
+        if (g) drop(g)
+        this.props.add(made)
+        // Keep children in step with the list.
+        children.splice(children.indexOf(made), 1)
+        children.splice(i, 0, made)
+        g = made
       }
-      const [sphere, cable] = g.children
-      sphere.position.set(...ball.pos)
-      sphere.scale.setScalar(ball.r)
-      cable.visible = !!ball.pivot
-      if (ball.pivot) {
-        const a = new THREE.Vector3(...ball.pos)
-        const d = new THREE.Vector3(...ball.pivot).sub(a)
+      const [model, cable] = g.children
+      model.position.set(...p.pos)
+      model.quaternion.set(...p.quat)
+      model.scale.setScalar(p.scale)
+      if (!p.hit) {
+        model.getObjectByName('rotor')?.rotation.set(0, f.stats.time * 23, 0)
+        model.traverse((o) => o.name === 'prop' && o.rotation.set(0, 0, f.stats.time * 31))
+      }
+      model.getObjectByName('arm')?.rotation.set(-2.2 + 2.5 * p.swing, 0, 0)
+      cable.visible = !!p.pivot
+      if (p.pivot) {
+        const a = new THREE.Vector3(...p.pos)
+        const d = new THREE.Vector3(...p.pivot).sub(a)
         cable.position.copy(a).addScaledVector(d, 0.5)
         cable.scale.y = d.length()
         cable.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize())

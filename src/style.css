@@ -9,7 +9,7 @@
 }
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; overflow: hidden; background: #c3ced4; }
-body, button, input, select { font: 400 15px/1.35 'Barlow Semi Condensed', sans-serif; color: var(--text); }
+body, button, input, select { font: 400 15px/1.35 'Barlow Semi Condensed', 'Segoe UI Emoji', 'Apple Color Emoji', 'Noto Color Emoji', sans-serif; color: var(--text); }
 #view { position: fixed; inset: 0; }
 #view canvas { display: block; touch-action: none; }
 #view.aim canvas { cursor: crosshair; }
@@ -21,7 +21,6 @@ body, button, input, select { font: 400 15px/1.35 'Barlow Semi Condensed', sans-
 .panel section, .panel header, .panel details { padding: 12px 14px; }
 .panel section + section, #about + section, .panel details { border-top: 1px solid var(--line); }
 h1 { margin: 0; font-size: 22px; font-weight: 600; line-height: 1.1; }
-header p { margin: 4px 0 0; color: var(--soft); }
 h2, summary { margin: 0 0 8px; font-size: 15px; font-weight: 600; display: flex; justify-content: space-between; align-items: baseline; }
 
 button, select, input { background: var(--ink-2); border: 1px solid var(--line); border-radius: 3px; padding: 6px 10px; }
@@ -29,14 +28,15 @@ button { cursor: pointer; }
 button:hover { border-color: var(--soft); }
 button[aria-pressed='true'] { background: var(--text); border-color: var(--text); color: var(--ink); }
 :focus-visible { outline: 2px solid var(--hot); outline-offset: 2px; }
-button.link { background: none; border: 0; padding: 0; color: var(--soft); text-decoration: underline; text-underline-offset: 2px; }
+button.link { background: none; border: 0; padding: 2px 4px; color: var(--soft); }
 button.link:hover { color: var(--text); }
 button.primary { background: var(--hot); border-color: var(--hot); color: #1b0d04; font-weight: 600; min-width: 78px; }
 button.primary:hover { background: #ff7336; }
 button.wide { width: 100%; }
 
-.tools { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; }
-.tools button { text-align: left; padding: 7px 9px; }
+.tools { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; }
+.tools button { padding: 6px 0 5px; font-size: 12.5px; line-height: 1.2; display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.tools i { font-style: normal; font-size: 21px; line-height: 1.15; }
 .tool { margin-top: 10px; }
 .tool p { margin: 0 0 8px; color: var(--soft); }
 .tool .hint { color: var(--text); margin: 8px 0 0; }
@@ -54,6 +54,7 @@ button.wide { width: 100%; }
 .picks li { padding: 0; }
 .picks .load { flex: 1; text-align: left; background: none; border: 0; padding: 5px 6px; margin: 0 -6px; border-radius: 3px; }
 .picks .load:hover { background: var(--ink-2); }
+#presets { display: grid; grid-template-columns: 1fr 1fr; column-gap: 12px; }
 #saveform { display: flex; gap: 5px; margin-bottom: 8px; }
 #saveform[hidden] { display: none; }
 #saveform input { flex: 1; min-width: 0; }
@@ -75,14 +76,13 @@ button.wide { width: 100%; }
 #left details { max-height: none; }
 #gallery summary span { font-weight: 600; }
 #gallery summary small { display: block; font-weight: 400; font-size: 13.5px; color: var(--soft); }
-#gallery summary::after { content: 'Change'; color: var(--soft); font-weight: 400; text-decoration: underline; text-underline-offset: 2px; }
-#gallery[open] summary::after { content: 'Close'; }
+#gallery summary::after { content: '▾'; color: var(--soft); font-weight: 400; font-size: 18px; }
+#gallery[open] summary::after { content: '▴'; }
 #templates { margin-top: 8px; }
 #about { margin: -4px 0 0; padding: 0 14px 12px; color: var(--soft); }
 #templates [aria-current='true'] { background: var(--ink-2); }
 .pick { display: grid; grid-template-columns: 64px 1fr; gap: 2px 8px; align-items: center; margin-bottom: 9px; }
 .pick select { min-width: 0; width: 100%; padding: 5px 6px; }
-.pick small { grid-column: 1 / -1; color: var(--soft); font-size: 13.5px; }
 summary { cursor: pointer; margin: 0; }
 #spec { padding-top: 10px; }
 

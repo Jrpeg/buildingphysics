@@ -4,6 +4,7 @@
  */
 
 export interface Material {
+  icon: string
   name: string
   /** One line on how it behaves. */
   blurb: string
@@ -41,43 +42,43 @@ export type MaterialId = 'steel' | 'wroughtIron' | 'castIron' | 'reinforced' | '
 
 export const MATERIALS: Record<MaterialId, Material> = {
   steel: {
-    name: 'Steel', blurb: 'Strong both ways, and bends a long way before it breaks. Softens in fire.',
+    icon: '🔩', name: 'Steel', blurb: 'Strong both ways, and bends a long way before it breaks. Softens in fire.',
     E: 200e9, G: 77e9, rho: 7850, fc: 390e6, ft: 390e6, fb: 390e6, fv: 117e6,
     metal: true, brittle: false, ductility: { column: 1.5, beam: 3 }, toughness: 12e6,
     hotStrength: STEEL_HOT, hotStiffness: STEEL_HOT_E, color: { column: 0x59636b, beam: 0x8a4b36 },
   },
   wroughtIron: {
-    name: 'Wrought iron', blurb: 'Steel’s forerunner: tough and bendable, but a little over half as strong.',
+    icon: '⚒️', name: 'Wrought iron', blurb: 'Steel’s forerunner: tough and bendable, but a little over half as strong.',
     E: 190e9, G: 73e9, rho: 7700, fc: 220e6, ft: 220e6, fb: 220e6, fv: 66e6,
     metal: true, brittle: false, ductility: { column: 1.4, beam: 2.2 }, toughness: 7e6,
     hotStrength: STEEL_HOT, hotStiffness: STEEL_HOT_E, color: { column: 0x6b4f3c, beam: 0x7d5c45 },
   },
   castIron: {
-    name: 'Cast iron', blurb: 'Superb under a squeeze, but snaps without warning when bent or pulled.',
+    icon: '🍳', name: 'Cast iron', blurb: 'Superb under a squeeze, but snaps without warning when bent or pulled.',
     E: 100e9, G: 40e9, rho: 7200, fc: 500e6, ft: 120e6, fb: 190e6, fv: 90e6,
     metal: true, brittle: true, ductility: { column: 1, beam: 1 }, toughness: 8e5,
     hotStrength: STEEL_HOT, hotStiffness: STEEL_HOT_E, color: { column: 0x34383b, beam: 0x44494d },
   },
   reinforced: {
-    name: 'Reinforced concrete', blurb: 'Concrete takes the squeeze, steel bars take the pull. Heavy, stiff and fairly forgiving.',
+    icon: '🏗️', name: 'Reinforced concrete', blurb: 'Concrete takes the squeeze, steel bars take the pull. Heavy, stiff and fairly forgiving.',
     E: 30e9, G: 12.5e9, rho: 2450, fc: 42e6, ft: 8e6, fb: 24e6, fv: 4.5e6,
     metal: false, brittle: false, ductility: { column: 1.4, beam: 3 }, toughness: 2.5e5,
     hotStrength: CONCRETE_HOT, hotStiffness: CONCRETE_HOT_E, color: { column: 0x9a9b98, beam: 0x8b8c89 },
   },
   concrete: {
-    name: 'Plain concrete', blurb: 'No steel bars inside. Fine in columns, but a beam cracks straight through.',
+    icon: '🪨', name: 'Plain concrete', blurb: 'No steel bars inside. Fine in columns, but a beam cracks straight through.',
     E: 28e9, G: 11.5e9, rho: 2350, fc: 32e6, ft: 2.5e6, fb: 4e6, fv: 2.5e6,
     metal: false, brittle: true, ductility: { column: 1, beam: 1 }, toughness: 4e4,
     hotStrength: CONCRETE_HOT, hotStiffness: CONCRETE_HOT_E, color: { column: 0xb5b4ae, beam: 0xa9a8a2 },
   },
   cement: {
-    name: 'Cement mortar', blurb: 'Concrete without the stones: weaker, more bendy and just as brittle.',
+    icon: '🪣', name: 'Cement mortar', blurb: 'Concrete without the stones: weaker, more bendy and just as brittle.',
     E: 16e9, G: 6.7e9, rho: 2050, fc: 18e6, ft: 1.6e6, fb: 2.8e6, fv: 1.6e6,
     metal: false, brittle: true, ductility: { column: 1, beam: 1 }, toughness: 2e4,
     hotStrength: CONCRETE_HOT, hotStiffness: CONCRETE_HOT_E, color: { column: 0xc9c7bf, beam: 0xbdbbb3 },
   },
   brick: {
-    name: 'Brick', blurb: 'Stands by its own weight. Good at holding up, poor at being pushed sideways.',
+    icon: '🧱', name: 'Brick', blurb: 'Stands by its own weight. Good at holding up, poor at being pushed sideways.',
     E: 6e9, G: 2.4e9, rho: 1900, fc: 10e6, ft: 0.3e6, fb: 0.7e6, fv: 0.6e6,
     metal: false, brittle: true,
     // Bonded brickwork arches and interlocks after it first cracks.
@@ -85,13 +86,13 @@ export const MATERIALS: Record<MaterialId, Material> = {
     hotStrength: MASONRY_HOT, hotStiffness: MASONRY_HOT, color: { column: 0x7b4636, beam: 0x733f30 },
   },
   stone: {
-    name: 'Stone', blurb: 'Heavy blocks, very strong when squeezed. The joints between them open easily.',
+    icon: '🏛️', name: 'Stone', blurb: 'Heavy blocks, very strong when squeezed. The joints between them open easily.',
     E: 35e9, G: 14e9, rho: 2600, fc: 45e6, ft: 1.2e6, fb: 2.5e6, fv: 2e6,
     metal: false, brittle: true, ductility: { column: 1, beam: 1 }, toughness: 3e4,
     hotStrength: MASONRY_HOT, hotStiffness: MASONRY_HOT, color: { column: 0xd6d0c0, beam: 0xc6bfad },
   },
   timber: {
-    name: 'Timber', blurb: 'Light for its strength, so quakes pull on it less. Snaps when overbent, and burns.',
+    icon: '🪵', name: 'Timber', blurb: 'Light for its strength, so quakes pull on it less. Snaps when overbent, and burns.',
     E: 12e9, G: 0.8e9, rho: 480, fc: 28e6, ft: 20e6, fb: 32e6, fv: 3.5e6,
     metal: false, brittle: false, ductility: { column: 1.1, beam: 1.2 }, toughness: 1.5e5,
     hotStrength: TIMBER_HOT, hotStiffness: TIMBER_HOT, color: { column: 0xa8743f, beam: 0xb9854d },
@@ -99,6 +100,7 @@ export const MATERIALS: Record<MaterialId, Material> = {
 }
 
 export interface Floor {
+  icon: string
   name: string
   /** Weight including finishes and contents, Pa. */
   load: number
@@ -112,8 +114,8 @@ export interface Floor {
 export type FloorId = 'concrete' | 'timber'
 
 export const FLOORS: Record<FloorId, Floor> = {
-  concrete: { name: 'Concrete slab', load: 6000, E: 30e9, energy: 6e4, force: 8e5, color: 0xb4b1a9 },
-  timber: { name: 'Timber deck', load: 2800, E: 6e9, energy: 2.5e4, force: 2.5e5, color: 0xc09a68 },
+  concrete: { icon: '⬜', name: 'Concrete slab', load: 6000, E: 30e9, energy: 6e4, force: 8e5, color: 0xb4b1a9 },
+  timber: { icon: '🪵', name: 'Timber deck', load: 2800, E: 6e9, energy: 2.5e4, force: 2.5e5, color: 0xc09a68 },
 }
 
 export function lookup(table: [number, number][], T: number): number {

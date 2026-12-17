@@ -22,8 +22,58 @@ const BIG = 40
 const MAX_LOOSE = 1200
 
 export interface LogEntry { t: number; label: string; cause: string }
-export interface Effect { type: 'glass' | 'dust' | 'blast'; pos: Vec3; size: number }
-export interface BallView { pos: Vec3; r: number; pivot: Vec3 | null }
+export interface Effect { type: 'glass' | 'dust' | 'blast' | 'flame' | 'smoke'; pos: Vec3; size: number }
+
+export type PropKind = 'ball' | 'stone' | 'meteor' | 'truck' | 'bike' | 'plane' | 'helicopter' | 'trebuchet'
+/** Something to draw that is not part of the building. */
+export interface PropView {
+  kind: PropKind
+  pos: Vec3
+  quat: [number, number, number, number]
+  scale: number
+  /** Where its cable hangs from, if it has one. */
+  pivot: Vec3 | null
+  hit: boolean
+  /** How far through its throw a trebuchet is, 0 to 1. */
+  swing: number
+}
+
+export interface CraftSpec {
+  kind: PropKind
+  pos: Vec3
+  vel: Vec3
+  mass: number
+  scale: number
+  /** Radius, if it is a ball. */
+  ball?: number
+  /** Otherwise the boxes it is made of, facing +z. */
+  boxes?: { half: Vec3; at: Vec3; share: number }[]
+  pivot?: Vec3 | null
+  /** Share of its impact energy that reaches the building; the rest goes into crumpling. */
+  bite?: number
+  /** Holds its course for this many metres, or until it hits something. Without it, gravity acts at once. */
+  range?: number
+}
+
+/** Something sent into the building. */
+export interface Craft {
+  readonly kind: PropKind
+  readonly scale: number
+  /** Where it first struck, once it has. */
+  hit: Vec3 | null
+}
+interface Launched extends Craft {
+  body: Body
+  pivot: Vec3 | null
+  /** Points along it, each reaching `r`, that can smash glass. */
+  probes: Vec3[]
+  r: number
+  nose: number
+  bite: number
+  /** When it stops holding its course. */
+  until: number
+  gone: boolean
+}
 
 export interface Stats {
   time: number
@@ -101,7 +151,9 @@ export class Simulation {
   private readonly colliderPart = new Map<number, number>()
   private readonly colliderBody = new Map<number, Body>()
   private readonly bodies = new Set<Body>()
-  private readonly balls: { body: Body; r: number; pivot: Vec3 | null }[] = []
+  private readonly crafts: Launched[] = []
+  /** Things to draw that take no part in the physics. */
+  readonly scenery: PropView[] = []
   private readonly glass: number[] = []
   private readonly damage: Float32Array
   private readonly temp: Float32Array
@@ -229,13 +281,23 @@ export class Simulation {
   }
 
   heatStorey(storey: number, T: number): void {
-    this.b.members.forEach((m, i) => {
-      if (m.storey !== storey || !this.frame.elements[i].alive || this.temp[i] >= T) return
-      this.temp[i] = T
-      const s = lookup(m.mat.hotStiffness, T)
-      // Re-solving the matrix is costly, so follow stiffness in steps.
-      if (Math.abs(s - this.frame.elements[i].scale) > 0.05) this.frame.setScale(i, s)
+    this.b.members.forEach((m, i) => m.storey === storey && this.heat(i, T))
+  }
+
+  /** Heat every member whose middle is within r of a point. */
+  heatNear(at: Vec3, r: number, T: number): void {
+    this.b.memberPart.forEach((part, i) => {
+      const p = this.b.parts[part].pos
+      if (Math.hypot(p[0] - at[0], p[1] - at[1], p[2] - at[2]) < r) this.heat(i, T)
     })
+  }
+
+  private heat(i: number, T: number): void {
+    if (!this.frame.elements[i].alive || this.temp[i] >= T) return
+    this.temp[i] = T
+    const s = lookup(this.b.members[i].mat.hotStiffness, T)
+    // Re-solving the matrix is costly, so follow stiffness in steps.
+    if (Math.abs(s - this.frame.elements[i].scale) > 0.05) this.frame.setScale(i, s)
   }
 
   ballRadius(mass: number): number {
@@ -244,21 +306,81 @@ export class Simulation {
 
   spawnBall(pos: Vec3, mass: number, vel: Vec3, pivot: Vec3 | null = null): void {
     const r = this.ballRadius(mass)
-    const rb = this.world.createRigidBody(
-      RAPIER.RigidBodyDesc.dynamic().setTranslation(...pos).setLinvel(...vel).setCcdEnabled(true).setCanSleep(false),
-    )
-    const c = this.world.createCollider(
-      RAPIER.ColliderDesc.ball(r).setMass(mass).setFriction(0.5).setRestitution(0.1).setCollisionGroups(G_BALL), rb,
-    )
+    this.launch({ kind: 'ball', pos, vel, mass, scale: r, ball: r, pivot })
+  }
+
+  launch(c: CraftSpec): Craft {
+    const speed = Math.hypot(...c.vel)
+    const desc = RAPIER.RigidBodyDesc.dynamic().setTranslation(...c.pos).setLinvel(...c.vel).setCcdEnabled(true).setCanSleep(false)
+    if (c.boxes && speed > 0) {
+      const yaw = Math.atan2(c.vel[0], c.vel[2]) / 2
+      const pitch = -Math.asin(c.vel[1] / speed) / 2
+      desc.setRotation({ x: Math.cos(yaw) * Math.sin(pitch), y: Math.sin(yaw) * Math.cos(pitch), z: -Math.sin(yaw) * Math.sin(pitch), w: Math.cos(yaw) * Math.cos(pitch) })
+    }
+    if (c.range) desc.setGravityScale(0)
+    const rb = this.world.createRigidBody(desc)
     const body: Body = { rb, parts: [], origin: [0, 0, 0], big: false, born: this.time, rest: null }
-    this.colliderBody.set(c.handle, body)
+    const solid = (shape: RAPIER.ColliderDesc, mass: number) => {
+      const col = this.world.createCollider(shape.setMass(mass).setFriction(0.5).setRestitution(0.1).setCollisionGroups(G_BALL), rb)
+      this.colliderBody.set(col.handle, body)
+    }
+    const probes: Vec3[] = []
+    let r = c.ball ?? 0
+    let nose = r
+    if (c.ball) {
+      solid(RAPIER.ColliderDesc.ball(c.ball), c.mass)
+      probes.push([0, 0, 0])
+    }
+    for (const { half, at, share } of c.boxes ?? []) {
+      solid(RAPIER.ColliderDesc.cuboid(...half).setTranslation(...at), c.mass * share)
+      const long = half.indexOf(Math.max(...half))
+      const reach = Math.max(...half.filter((_, k) => k !== long))
+      r = Math.max(r, reach)
+      nose = Math.max(nose, at[2] + half[2])
+      const n = Math.max(1, Math.round(half[long] / reach))
+      for (let k = 0; k < n; k++) probes.push(at.map((x, q) => x + (q === long ? half[long] * ((2 * k + 1) / n - 1) : 0)) as Vec3)
+    }
     this.bodies.add(body)
-    this.balls.push({ body, r, pivot })
-    if (pivot) {
-      const anchor = this.world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(...pivot))
-      const cable = Math.hypot(pivot[0] - pos[0], pivot[1] - pos[1], pivot[2] - pos[2])
+    const craft: Launched = { kind: c.kind, scale: c.scale, hit: null, body, pivot: c.pivot ?? null, probes, r, nose, bite: c.bite ?? 1, until: c.range ? this.time + c.range / speed : 0, gone: false }
+    this.crafts.push(craft)
+    if (c.pivot) {
+      const anchor = this.world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(...c.pivot))
+      const cable = Math.hypot(...c.pivot.map((x, k) => x - c.pos[k]))
       const centre = { x: 0, y: 0, z: 0 }
       this.world.createImpulseJoint(RAPIER.JointData.rope(cable, centre, centre), anchor, rb, true)
+    }
+    return craft
+  }
+
+  /** Keep vehicles on course until they crash, and forget those that leave the site. */
+  private stepCrafts(): void {
+    for (const c of this.crafts) {
+      if (c.gone) continue
+      const { rb } = c.body
+      const p = arr(rb.translation())
+      const speed = Math.hypot(...arr(rb.linvel()))
+      if (c.kind === 'meteor') {
+        if (p[1] < c.r + 0.5) {
+          c.hit ??= [p[0], 0.3, p[2]]
+          // Rock digs in rather than sliding away.
+          rb.setLinearDamping(6)
+        }
+        if (speed > 25) this.effects.push({ type: 'flame', pos: p, size: c.scale })
+      }
+      if (rb.gravityScale() === 0 && (c.hit || this.time > c.until)) {
+        rb.setGravityScale(1, true)
+        // Stands in for the energy a crumpling vehicle soaks up.
+        if (c.hit && c.kind !== 'meteor') {
+          rb.setLinearDamping(2.5)
+          rb.setAngularDamping(1.5)
+        }
+      }
+      if (Math.hypot(p[0], p[2]) > 385 || p[1] < -20) {
+        c.gone = true
+        for (let k = 0; k < rb.numColliders(); k++) this.colliderBody.delete(rb.collider(k).handle)
+        this.world.removeRigidBody(rb)
+        this.bodies.delete(c.body)
+      }
     }
   }
 
@@ -779,6 +901,7 @@ export class Simulation {
   }
 
   private stepBodies(): void {
+    this.stepCrafts()
     this.crackGlass()
     if (!this.bodies.size) return
     const before = new Map<Body, { at: Xyz; lin: Xyz; ang: Xyz }>()
@@ -801,9 +924,18 @@ export class Simulation {
       const handles = [ev.collider1(), ev.collider2()]
       const part = handles.map((x) => this.colliderPart.get(x) ?? -1)
       const body = handles.map((x) => this.colliderBody.get(x) ?? null)
+      let bite = 1
+      for (let k = 0; k < 2; k++) {
+        const c = part[1 - k] >= 0 && body[k] && !body[k]!.parts.length ? this.crafts.find((x) => x.body === body[k]) : null
+        if (c) bite = c.bite
+        if (!c || c.hit) continue
+        const at = before.get(c.body)!.at
+        const n = rotate(c.body.rb.rotation(), [0, 0, c.nose])
+        c.hit = [at.x + n[0], at.y + n[1], at.z + n[2]]
+      }
       const f = arr(ev.totalForce())
-      const F = Math.hypot(...f)
-      if (!(F > 0)) return
+      const raw = Math.hypot(...f)
+      if (!(raw > 0)) return
       // Closing speed along the contact, from the velocities before impact.
       let vn = 0
       let inv = 0
@@ -812,12 +944,14 @@ export class Simulation {
         const pre = bd && before.get(bd)
         if (!bd || !pre) continue
         const vb = this.velocityAt(bd, part[k] >= 0 ? this.worldPos(part[k]) : arr(bd.rb.translation()), pre.lin, pre.ang)
-        vn += ((k ? -1 : 1) * (vb[0] * f[0] + vb[1] * f[1] + vb[2] * f[2])) / F
+        vn += ((k ? -1 : 1) * (vb[0] * f[0] + vb[1] * f[1] + vb[2] * f[2])) / raw
         inv += 1 / bd.rb.mass()
       }
       if (!inv) return
       vn = Math.abs(vn)
-      const E = (0.5 * vn * vn) / inv
+      const E = (0.5 * bite * vn * vn) / inv
+      // Crumpling also spreads the stop over a longer time, so the peak force is lower.
+      const F = vn > 1 ? raw * bite : raw
       for (let k = 0; k < 2; k++) {
         const i = part[k]
         if (i < 0) continue
@@ -835,7 +969,7 @@ export class Simulation {
             stopped.set(other, (stopped.get(other) ?? 0) + E)
           }
           // The reported force acts on the second collider of the pair.
-          const s = ((k ? 1 : -1) * Math.min(F, cap)) / F
+          const s = ((k ? 1 : -1) * Math.min(F, cap)) / raw
           const push: Vec3 = [f[0] * s, f[1] * s, f[2] * s]
           this.pushNodes(i, push)
           if (vn < 0.5) other.rest = { part: i, f: push }
@@ -859,7 +993,8 @@ export class Simulation {
       const KE = 0.5 * body.rb.mass() * Math.hypot(...arr(pre.lin)) ** 2
       if (!shedding.has(body) && (stopped.get(body) ?? 0) > 0.3 * KE) continue
       const s = Math.sqrt(Math.max(0, 1 - loss / Math.max(KE, 1)))
-      const g = this.world.gravity
+      const s0 = body.rb.gravityScale()
+      const g = { x: this.world.gravity.x * s0, y: this.world.gravity.y * s0, z: this.world.gravity.z * s0 }
       body.rb.setTranslation({ x: pre.at.x + pre.lin.x * s * DT, y: pre.at.y + pre.lin.y * s * DT, z: pre.at.z + pre.lin.z * s * DT }, true)
       body.rb.setLinvel({ x: pre.lin.x * s + g.x * DT, y: pre.lin.y * s + g.y * DT, z: pre.lin.z * s + g.z * DT }, true)
       body.rb.setAngvel({ x: pre.ang.x * s, y: pre.ang.y * s, z: pre.ang.z * s }, true)
@@ -885,6 +1020,15 @@ export class Simulation {
 
   private crackGlass(): void {
     const u = this.frame.u
+    const near = this.crafts.filter((c) => !c.gone).flatMap(({ body: { rb }, probes, r }) => {
+      const t = rb.translation()
+      const q = rb.rotation()
+      const reach = r + Math.hypot(...arr(rb.linvel())) * DT
+      return probes.map((v) => {
+        const o = rotate(q, v)
+        return { at: [t.x + o[0], t.y + o[1], t.z + o[2]], reach }
+      })
+    })
     for (const i of this.glass) {
       if (this.state[i] !== STANDING) continue
       const p = this.b.parts[i]
@@ -892,11 +1036,8 @@ export class Simulation {
       const n = p.nodes[0]
       const below = this.b.nodeBelow[n]
       let hit = Math.hypot(u[6 * n] - u[6 * below], u[6 * n + 2] - u[6 * below + 2]) > this.b.spec.storeyH / 40
-      for (const { body, r } of this.balls) {
-        const c = arr(body.rb.translation())
-        const reach = r + Math.hypot(...arr(body.rb.linvel())) * DT
-        if (Math.hypot(...c.map((x, k) => Math.max(0, Math.abs(x - p.pos[k]) - p.extent[k] / 2))) < reach) hit = true
-      }
+      for (const c of near)
+        if (Math.hypot(...c.at.map((x, k) => Math.max(0, Math.abs(x - p.pos[k]) - p.extent[k] / 2))) < c.reach) hit = true
       if (hit) this.shatter(i)
     }
   }
@@ -983,8 +1124,12 @@ export class Simulation {
     }
   }
 
-  ballViews(): BallView[] {
-    return this.balls.map(({ body, r, pivot }) => ({ pos: arr(body.rb.translation()), r, pivot }))
+  props(): PropView[] {
+    const moving = this.crafts.filter((c) => !c.gone).map((c): PropView => {
+      const q = c.body.rb.rotation()
+      return { kind: c.kind, pos: arr(c.body.rb.translation()), quat: [q.x, q.y, q.z, q.w], scale: c.scale, pivot: c.pivot, hit: !!c.hit, swing: 0 }
+    })
+    return [...this.scenery, ...moving]
   }
 
   stats(): Stats {
