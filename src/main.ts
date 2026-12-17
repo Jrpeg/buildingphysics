@@ -269,14 +269,14 @@ function specPanel(): void {
   }
   const bracing = el('input', { type: 'checkbox', checked: spec.bracing, onchange: () => change({ bracing: bracing.checked }) })
   const flexible = FLEXIBLE.includes(spec.shape)
-  const choose = (label: string, key: 'columns' | 'beams' | 'floors', options: Record<string, { icon: string; name: string; blurb?: string }>) => {
+  const choose = (label: string, key: 'columns' | 'beams' | 'floors', options: Record<string, { icon: string; name: string; blurb: string }>) => {
     const select = el('select', {
-      title: options[spec[key]].blurb ?? '',
+      title: options[spec[key]].blurb,
       onchange: () => {
-        select.title = options[select.value].blurb ?? ''
+        select.title = options[select.value].blurb
         change({ [key]: select.value })
       },
-    }, ...Object.entries(options).map(([id, o]) => el('option', { value: id, selected: id === spec[key], title: o.blurb ?? '' }, `${o.icon} ${o.name}`)))
+    }, ...Object.entries(options).map(([id, o]) => el('option', { value: id, selected: id === spec[key], title: o.blurb }, `${o.icon} ${o.name}`)))
     return el('label', { className: 'pick' }, el('span', {}, label), select)
   }
   $('spec').replaceChildren(

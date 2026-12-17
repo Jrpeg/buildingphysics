@@ -19,7 +19,7 @@ body, button, input, select { font: 400 15px/1.35 'Barlow Semi Condensed', 'Sego
 #left { left: 12px; display: flex; flex-direction: column; }
 #right { right: 12px; }
 .panel section, .panel header, .panel details { padding: 12px 14px; }
-.panel section + section, .panel details { border-top: 1px solid var(--line); }
+.panel section + section, .panel details, .panel details + section { border-top: 1px solid var(--line); }
 h1 { margin: 0; font-size: 22px; font-weight: 600; line-height: 1.1; }
 h2, summary { margin: 0 0 8px; font-size: 15px; font-weight: 600; display: flex; justify-content: space-between; align-items: baseline; }
 

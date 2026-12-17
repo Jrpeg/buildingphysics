@@ -30,7 +30,7 @@ Write a module in `src/hazards/` that exports a `HazardDef`, then list it in `sr
 
 ## Add a building or material
 
-Add a building to `src/templates.ts` or a material to `src/sim/materials.ts`. Both appear in the page by themselves.
+Add a building to `src/templates.ts` or a material to `src/sim/materials.ts`. Both appear in the page by themselves. Floors have their own list, `FLOORS`, in the same file.
 
 ## Deploying
 

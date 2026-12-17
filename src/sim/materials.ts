@@ -102,20 +102,32 @@ export const MATERIALS: Record<MaterialId, Material> = {
 export interface Floor {
   icon: string
   name: string
+  blurb: string
   /** Weight including finishes and contents, Pa. */
   load: number
+  /** In-plane stiffness as if the floor were as thick as the concrete slab, so thin metal plate counts for less. */
   E: number
   /** Energy and force to punch through one 3 m square of it. */
   energy: number
   force: number
+  /** Breaks up into rubble when crushed. */
+  crumbles: boolean
   color: number
 }
 
-export type FloorId = 'concrete' | 'timber'
+/** `concrete` is the reinforced slab and `plain` has no bars; saved scenarios rely on these ids. */
+export type FloorId = 'concrete' | 'timber' | 'steel' | 'wroughtIron' | 'castIron' | 'plain' | 'cement' | 'brick' | 'stone'
 
 export const FLOORS: Record<FloorId, Floor> = {
-  concrete: { icon: '⬜', name: 'Concrete slab', load: 6000, E: 30e9, energy: 6e4, force: 8e5, color: 0xb4b1a9 },
-  timber: { icon: '🪵', name: 'Timber deck', load: 2800, E: 6e9, energy: 2.5e4, force: 2.5e5, color: 0xc09a68 },
+  steel: { icon: '🔩', name: 'Steel deck', blurb: 'Ribbed plate. Light, and the hardest to punch through.', load: 3200, E: 12e9, energy: 2e5, force: 1.2e6, crumbles: false, color: 0x7b858c },
+  wroughtIron: { icon: '⚒️', name: 'Wrought iron plate', blurb: 'Light and tough, a step below steel.', load: 3400, E: 11e9, energy: 1.2e5, force: 8e5, crumbles: false, color: 0x80665a },
+  castIron: { icon: '🍳', name: 'Cast iron plate', blurb: 'Takes a fair load, then shatters.', load: 4000, E: 14e9, energy: 1.5e4, force: 5e5, crumbles: false, color: 0x54595d },
+  concrete: { icon: '🏗️', name: 'Reinforced concrete', blurb: 'Heavy and stiff, and its steel bars resist punching.', load: 6000, E: 30e9, energy: 6e4, force: 8e5, crumbles: true, color: 0xb4b1a9 },
+  plain: { icon: '🪨', name: 'Plain concrete', blurb: 'As heavy as reinforced, but falling debris goes straight through.', load: 5900, E: 28e9, energy: 1.2e4, force: 2.5e5, crumbles: true, color: 0xc0beb6 },
+  cement: { icon: '🪣', name: 'Cement mortar', blurb: 'The easiest floor to break.', load: 5400, E: 16e9, energy: 6e3, force: 1.6e5, crumbles: true, color: 0xcfccc3 },
+  brick: { icon: '🧱', name: 'Brick vaults', blurb: 'Shallow arches with fill on top. Heavy and brittle.', load: 6500, E: 6e9, energy: 1e4, force: 2e5, crumbles: true, color: 0x935846 },
+  stone: { icon: '🏛️', name: 'Stone slabs', blurb: 'The heaviest floor, and it cracks on impact.', load: 7000, E: 20e9, energy: 1e4, force: 2.2e5, crumbles: true, color: 0xd2cbb9 },
+  timber: { icon: '🪵', name: 'Timber deck', blurb: 'The lightest floor, so quakes pull on it least.', load: 2800, E: 6e9, energy: 2.5e4, force: 2.5e5, crumbles: false, color: 0xc09a68 },
 }
 
 export function lookup(table: [number, number][], T: number): number {

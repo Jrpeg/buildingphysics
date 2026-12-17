@@ -866,7 +866,7 @@ export class Simulation {
         made.rb.setTranslation({ x: t.x, y: t.y + 0.3 - pos[1], z: t.z }, true)
       }
       // Concrete and masonry under a falling block are often ground to dust.
-      const crumbles = p.kind === 'slab' ? this.b.spec.floors === 'concrete' : p.kind !== 'glass' && p.kind !== 'roof' && this.b.members[p.owner].mat.brittle
+      const crumbles = p.kind === 'slab' ? this.floor.crumbles : p.kind !== 'glass' && p.kind !== 'roof' && this.b.members[p.owner].mat.brittle
       if (made && crush && crumbles && this.rand() < 0.3) this.removeBody(made)
     }
     body.parts = body.parts.filter((i) => this.partBody[i] === body)
