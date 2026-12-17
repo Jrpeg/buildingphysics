@@ -1,6 +1,7 @@
 /** A street corner and park around the building. Only for looks: nothing here can be hit. */
 import * as THREE from 'three'
 import type { Building } from '../sim/building'
+import { GROUND } from './haze'
 
 const ROAD = 9
 const WALK = 2.6
@@ -44,7 +45,7 @@ export function buildScenery(b: Building): THREE.Group {
   }
   const rect = (w: number, d: number) => new THREE.PlaneGeometry(w, d)
 
-  flat(new THREE.CircleGeometry(1400, 64), 0x66793f, 0, 0)
+  flat(new THREE.CircleGeometry(GROUND, 64), 0x66793f, 0, 0)
 
   const roadZ = D + plaza + WALK + ROAD / 2
   const roadX = -(W + plaza + WALK + ROAD / 2)
@@ -56,7 +57,7 @@ export function buildScenery(b: Building): THREE.Group {
   flat(new THREE.CircleGeometry(pond.r + 2, 48), 0x71864a, pond.x, pond.z)
   flat(new THREE.CircleGeometry(pond.r, 48), 0x3f6f86, pond.x, pond.z, 0.12)
 
-  const LONG = 1300
+  const LONG = GROUND * 2
   flat(rect(LONG, ROAD + 2 * WALK), 0xa5a39b, 0, roadZ)
   flat(rect(ROAD + 2 * WALK, LONG), 0xa5a39b, roadX, 0)
   flat(rect(2 * (W + plaza), 2 * (D + plaza)), 0xa9a69c, 0, 0)
@@ -95,7 +96,7 @@ export function buildScenery(b: Building): THREE.Group {
   many(line, lines, { color: 0xe9e7df, depthWrite: false }, layer++)
 
   // Unseen, but hides whatever is below ground now that the painted layers have no depth.
-  const floor = new THREE.Mesh(new THREE.CircleGeometry(1400, 64), new THREE.MeshBasicMaterial({ colorWrite: false, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 4 }))
+  const floor = new THREE.Mesh(new THREE.CircleGeometry(GROUND, 64), new THREE.MeshBasicMaterial({ colorWrite: false, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 4 }))
   floor.rotation.x = -Math.PI / 2
   floor.renderOrder = -1
   g.add(floor)

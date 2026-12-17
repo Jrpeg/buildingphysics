@@ -5,6 +5,7 @@ import type { HazardInstance, Vec3 } from '../hazards'
 import type { FrameMessage } from '../protocol'
 import { KINDS, SLAB_T, type Building, type PartKind } from '../sim/building'
 import { GONE } from '../sim/simulation-state'
+import { GROUND, makeHaze } from './haze'
 import { makeModel } from './models'
 import { Particles } from './particles'
 import { buildScenery, disposeGroup } from './scenery'
@@ -36,7 +37,7 @@ function scorch(color: number, heat: number): THREE.Color {
 }
 
 export class View {
-  readonly camera = new THREE.PerspectiveCamera(42, 1, 0.5, 4000)
+  readonly camera = new THREE.PerspectiveCamera(42, 1, 0.5, GROUND * 1.5)
   readonly controls: OrbitControls
   readonly particles = new Particles()
   stress = false
@@ -64,7 +65,7 @@ export class View {
     host.append(this.renderer.domElement)
 
     this.scene.background = makeSky(SKY)
-    this.scene.fog = new THREE.Fog(SKY, 220, 620)
+    this.scene.fog = makeHaze(SKY)
     const pmrem = new THREE.PMREMGenerator(this.renderer)
     this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture
     this.scene.environmentIntensity = 0.45
@@ -156,9 +157,6 @@ export class View {
     Object.assign(cam, { left: -s, right: s, top: s, bottom: -s, near: 1, far: reach * 4 + 100 })
     cam.updateProjectionMatrix()
     this.controls.maxDistance = Math.max(420, reach * 4.5)
-    const fog = this.scene.fog as THREE.Fog
-    fog.near = Math.max(220, reach * 2)
-    fog.far = Math.max(620, reach * 5)
     if (frameCamera) {
       // Tall, narrow screens need more distance to fit the building between the panels.
       const d = Math.max(45, Math.max(b.top, b.width * 1.35) * 1.75) * Math.max(1, (this.host.clientWidth <= 640 ? 1.5 : 1.15) / this.camera.aspect)
