@@ -17,28 +17,32 @@ body, button, input, select { font: 400 15px/1.35 'Barlow Semi Condensed', 'Sego
 
 .panel { position: fixed; background: var(--ink); border-radius: 4px; }
 /* Columns of separate cards: closing one uncovers the view, and gaps let clicks through to it. */
-#left, #right { position: fixed; top: 12px; bottom: 12px; width: 272px; display: flex; flex-direction: column; gap: 6px; overflow-y: auto; scrollbar-width: none; pointer-events: none; }
-#left > *, #right > * { flex: none; pointer-events: auto; }
+#left, #right { --bar: 35px; --first: 0px; position: fixed; top: 12px; bottom: 12px; width: 272px; display: flex; flex-direction: column; overflow-y: auto; scrollbar-width: none; pointer-events: none; }
 #left { left: 12px; }
 #right { right: 12px; }
-header { padding: 8px 12px; background: var(--ink); border-radius: 4px; }
+header, #tabs, .bar, .body { flex: none; margin: 0 0 6px; pointer-events: auto; background: var(--ink); }
+header { padding: 8px 12px; border-radius: 4px; }
 
-.card { background: var(--ink); border: 1px solid var(--edge); border-radius: 4px; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+/* The card itself has no box, so its bar can stick to the column and stay on screen. */
+.card { display: contents; }
 .card[hidden] { display: none; }
-summary { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 8px; padding: 7px 12px; background: var(--ink); border-radius: 4px; font-weight: 600; cursor: pointer; list-style: none; user-select: none; }
-summary::-webkit-details-marker { display: none; }
-summary:hover { background: var(--ink-2); }
-summary:focus-visible { outline-offset: -2px; }
-summary::after { content: ''; width: 7px; height: 7px; margin: 0 3px; border: solid var(--edge); border-width: 0 2px 2px 0; transform: translateY(2px) rotate(-135deg); }
-.card:not([open]) > summary::after { transform: translateY(-2px) rotate(45deg); }
+.bar { position: sticky; top: calc(var(--first) + var(--above, 0) * var(--bar)); bottom: calc(var(--below, 0) * var(--bar)); z-index: 1; height: var(--bar); display: flex; align-items: center; gap: 8px; padding: 0 12px; border: 1px solid var(--edge); border-radius: 4px; font-weight: 600; text-align: left; user-select: none; }
+.bar:hover { background: var(--ink-2); border-color: var(--edge); }
+.bar:focus-visible { outline-offset: -3px; }
+.bar::after { content: ''; width: 7px; height: 7px; margin: 0 3px; border: solid var(--edge); border-width: 0 2px 2px 0; transform: translateY(-2px) rotate(45deg); }
+.bar[aria-expanded='true']::after { transform: translateY(2px) rotate(-135deg); }
+.card:not(.away) > .bar[aria-expanded='true'] { margin-bottom: 0; border-bottom-color: transparent; border-radius: 4px 4px 0 0; }
+.away > .bar { margin-bottom: 0; }
 .emoji { font-style: normal; width: 20px; text-align: center; }
 .peek { margin-left: auto; font-weight: 400; color: var(--soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.card[open]:not(#failures, #tweaks) .peek { visibility: hidden; }
-.body { padding: 4px 12px 10px; }
+.card:not(.away, #failures, #tweaks) > .bar[aria-expanded='true'] .peek { visibility: hidden; }
+.body { padding: 4px 12px 10px; border: 1px solid var(--edge); border-top: 0; border-radius: 0 0 4px 4px; }
+.body[hidden] { display: none; }
+/* Hundreds of failures would stretch the column, so they scroll inside their own card. */
+#left #failures .body { max-height: 40vh; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
 .pair { display: flex; gap: 6px; }
 .pair button { flex: 1; margin-top: 8px; }
 .pair button[hidden] { display: none; }
-#left > #failures[open] { flex: 1 1 0; min-height: 76px; overflow-y: auto; }
 h1 { margin: 0; font-size: 22px; font-weight: 600; line-height: 1.1; }
 
 button, select, input { background: var(--ink-2); border: 1px solid var(--line); border-radius: 3px; padding: 6px 10px; }
@@ -124,7 +128,8 @@ button.tile b { height: 25px; font-size: 14px; line-height: 23px; }
   #left { width: 224px; }
   #readout { grid-template-columns: 1fr 1fr; }
   #right { bottom: 76px; width: 240px; }
-  #tabs { display: flex; position: sticky; top: 0; z-index: 2; background: var(--ink); border-radius: 4px; }
+  #right { --first: 38px; }
+  #tabs { display: flex; position: sticky; top: 0; z-index: 2; border-radius: 4px; }
   #tabs button { flex: 1 1 auto; padding: 8px 4px; }
 }
 @media (max-width: 640px) {
@@ -135,6 +140,8 @@ button.tile b { height: 25px; font-size: 14px; line-height: 23px; }
   #templates { grid-template-columns: repeat(5, 1fr); }
   #right { top: auto; left: 0; right: 0; bottom: 52px; width: auto; height: 40vh; padding: 0 8px 8px; background: var(--ink); border-radius: 4px 4px 0 0; pointer-events: auto; }
   #tabs { margin: 0 -8px; padding: 8px; }
+  /* Too little height here for a stack of bars; the tabs keep every section in reach. */
+  #right .bar { position: static; }
   #transport { left: 0; right: 0; bottom: 0; height: 52px; transform: none; border-radius: 0; gap: 6px; }
   #transport .word { display: none; }
   #transport button { padding: 8px; }

@@ -14,21 +14,21 @@
       <header>
         <h1>🏗️ Building Physics</h1>
       </header>
-      <details id="buildings" class="card" data-tab="Building" open>
-        <summary><i class="emoji" aria-hidden="true">🏙️</i>Buildings<span class="peek"></span></summary>
+      <div id="buildings" class="card" data-tab="Building">
+        <button type="button" class="bar"><i class="emoji" aria-hidden="true">🏙️</i>Buildings<span class="peek"></span></button>
         <div class="body">
           <div id="templates" class="tools"></div>
           <p id="about"></p>
         </div>
-      </details>
-      <details id="building" class="card" data-tab="Building">
-        <summary><i class="emoji" aria-hidden="true">⚙️</i>Building settings<span class="peek"></span></summary>
+      </div>
+      <div id="building" class="card" data-tab="Building">
+        <button type="button" class="bar"><i class="emoji" aria-hidden="true">⚙️</i>Building settings<span class="peek"></span></button>
         <div class="body">
           <div id="spec"></div>
         </div>
-      </details>
-      <details id="readings" class="card" data-tab="Readings" open>
-        <summary><i class="emoji" aria-hidden="true">📊</i>Readings<span class="peek"></span></summary>
+      </div>
+      <div id="readings" class="card" data-tab="Readings">
+        <button type="button" class="bar"><i class="emoji" aria-hidden="true">📊</i>Readings<span class="peek"></span></button>
         <div class="body">
           <div id="readout"></div>
           <div class="legend" id="legend" hidden>
@@ -36,37 +36,37 @@
             <div class="ends"><span>No load</span><span>Fails</span></div>
           </div>
         </div>
-      </details>
-      <details id="failures" class="card" data-tab="Failures" open>
-        <summary><i class="emoji" aria-hidden="true">💥</i>Failures<span class="peek"></span></summary>
+      </div>
+      <div id="failures" class="card" data-tab="Failures">
+        <button type="button" class="bar"><i class="emoji" aria-hidden="true">💥</i>Failures<span class="peek"></span></button>
         <div class="body">
           <ol id="log" class="log"></ol>
         </div>
-      </details>
+      </div>
     </aside>
 
     <aside id="right" aria-label="Hazards and scenarios">
       <div class="seg" id="tabs" role="group" aria-label="Panel"></div>
-      <details id="hazards" class="card" data-tab="Hazards" open>
-        <summary><i class="emoji" aria-hidden="true">⚠️</i>Hazards<span class="peek"></span></summary>
+      <div id="hazards" class="card" data-tab="Hazards">
+        <button type="button" class="bar"><i class="emoji" aria-hidden="true">⚠️</i>Hazards<span class="peek"></span></button>
         <div class="body">
           <div id="tools" class="tools"></div>
         </div>
-      </details>
-      <details id="tweaks" class="card" data-tab="Hazards" open>
-        <summary><i class="emoji" aria-hidden="true">🎛️</i>Hazard settings<span class="peek"></span></summary>
+      </div>
+      <div id="tweaks" class="card" data-tab="Hazards">
+        <button type="button" class="bar"><i class="emoji" aria-hidden="true">🎛️</i>Hazard settings<span class="peek"></span></button>
         <div class="body">
           <div id="tool" class="tool"></div>
         </div>
-      </details>
-      <details id="scenarios" class="card" data-tab="Hazards" open>
-        <summary><i class="emoji" aria-hidden="true">🎬</i>Scenarios<span class="peek"></span></summary>
+      </div>
+      <div id="scenarios" class="card" data-tab="Hazards">
+        <button type="button" class="bar"><i class="emoji" aria-hidden="true">🎬</i>Scenarios<span class="peek"></span></button>
         <div class="body">
           <ul id="presets" class="list picks"></ul>
         </div>
-      </details>
-      <details id="queue" class="card" data-tab="Hazards" open>
-        <summary><i class="emoji" aria-hidden="true">📋</i>This run<span class="peek"></span></summary>
+      </div>
+      <div id="queue" class="card" data-tab="Hazards">
+        <button type="button" class="bar"><i class="emoji" aria-hidden="true">📋</i>This run<span class="peek"></span></button>
         <div class="body">
           <ul id="scenario" class="list"></ul>
           <form id="saveform" hidden>
@@ -75,7 +75,7 @@
           </form>
           <div class="pair"><button id="save">💾 Save</button><button id="clear">🗑️ Clear</button></div>
         </div>
-      </details>
+      </div>
     </aside>
 
     <nav id="transport" class="panel" aria-label="Simulation controls">

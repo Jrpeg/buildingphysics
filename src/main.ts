@@ -115,7 +115,7 @@ function refresh(): void {
   $('tools').replaceChildren(...HAZARDS.map((h) => {
     const b = pressable('', tool === h, () => {
       tool = tool === h ? null : h
-      if (tool) $<HTMLDetailsElement>('tweaks').open = true
+      if (tool) setOpen($('tweaks'), true)
       refresh()
     })
     b.title = h.blurb
@@ -140,6 +140,7 @@ function refresh(): void {
   peek('hazards', tool?.label ?? '')
   peek('queue', hazards.length ? String(hazards.length) : '')
   peek('scenarios', preset ?? '')
+  pinSoon()
   const aiming = tool?.placement === 'part'
   $('view').classList.toggle('aim', aiming)
   view.setGlassDim(aiming && !tool!.outside)
@@ -482,7 +483,7 @@ function segments(): void {
 // Below these widths the left side has less room, so some of its sections become tabs on the right.
 const narrow = matchMedia('(max-width: 1000px)')
 const phone = matchMedia('(max-width: 640px)')
-const cards = [...document.querySelectorAll<HTMLDetailsElement>('.card')]
+const cards = [...document.querySelectorAll<HTMLElement>('.card')]
 let tab = 'Hazards'
 
 /** Short text in a section's bar: what it holds while it is closed. */
@@ -493,6 +494,7 @@ function peek(id: string, text: string): void {
 function tabs(): void {
   peek('failures', logCount ? String(logCount) : '')
   for (const c of cards) c.hidden = narrow.matches && c.parentElement === $('right') && c.dataset.tab !== tab
+  pinSoon()
   // Updated in place: a tap would be lost if the button were replaced halfway through.
   for (const [t, b] of tabButtons) {
     const text = t === 'Failures' && logCount ? `${t} ${logCount}` : t
@@ -516,12 +518,59 @@ function choices(): Record<string, boolean> {
   }
 }
 const choiceKey = (c: HTMLElement) => `${narrow.matches ? 'narrow' : 'wide'}:${c.id}`
+const barOf = (c: HTMLElement) => c.querySelector<HTMLElement>('.bar')!
+const bodyOf = (c: HTMLElement) => c.querySelector<HTMLElement>('.body')!
+const isOpen = (c: HTMLElement) => !bodyOf(c).hidden
+function setOpen(c: HTMLElement, open: boolean): void {
+  bodyOf(c).hidden = !open
+  barOf(c).setAttribute('aria-expanded', String(open))
+}
+
+/** Bars stick in a stack at the top or bottom of their column. Number them, and mark those whose contents are out of sight. */
+function pin(): void {
+  for (const column of [$('left'), $('right')]) {
+    const shown = cards.filter((c) => c.parentElement === column && !c.hidden).sort((a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1))
+    const edge = column.getBoundingClientRect()
+    shown.forEach((c, i) => {
+      const bar = barOf(c)
+      bar.style.setProperty('--above', String(i))
+      bar.style.setProperty('--below', String(shown.length - 1 - i))
+      const body = bodyOf(c).getBoundingClientRect()
+      const top = Math.max(body.top, bar.getBoundingClientRect().bottom)
+      const bottom = Math.min(body.bottom, edge.bottom - (shown.length - 1 - i) * bar.offsetHeight)
+      c.classList.toggle('away', isOpen(c) && bottom - top < 24)
+    })
+  }
+}
+let pinning = 0
+function pinSoon(): void {
+  cancelAnimationFrame(pinning)
+  pinning = requestAnimationFrame(pin)
+}
+for (const id of ['left', 'right']) $(id).addEventListener('scroll', pinSoon, { passive: true })
+addEventListener('resize', pinSoon)
+
+/** Scroll a section's contents to just under its own bar. */
+function goTo(c: HTMLElement): void {
+  const column = c.parentElement!
+  const body = bodyOf(c).getBoundingClientRect()
+  const bar = barOf(c)
+  const first = column.id === 'right' && narrow.matches ? $('tabs').offsetHeight : 0
+  const under = column.getBoundingClientRect().top + first + (+bar.style.getPropertyValue('--above') + 1) * bar.offsetHeight
+  column.scrollBy({ top: body.top - under, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
+}
+
 for (const c of cards)
-  c.querySelector('summary')!.onclick = () => {
+  barOf(c).onclick = () => {
+    // An open section that is scrolled out of sight comes back rather than closing.
+    if (c.classList.contains('away')) return goTo(c)
+    const open = !isOpen(c)
+    setOpen(c, open)
     try {
-      // The click is about to flip it.
-      localStorage.setItem('sections', JSON.stringify({ ...choices(), [choiceKey(c)]: !c.open }))
+      localStorage.setItem('sections', JSON.stringify({ ...choices(), [choiceKey(c)]: open }))
     } catch { /* Not remembered, but it still opens and closes. */ }
+    pin()
+    if (c.classList.contains('away')) goTo(c)
   }
 
 function arrange(): void {
@@ -532,14 +581,14 @@ function arrange(): void {
     right.append(...(phone.matches ? [buildings] : []), settings, failures)
   } else left.append(buildings, settings, readings, failures)
   const chosen = choices()
-  for (const c of cards) c.open = chosen[choiceKey(c)] ?? (c !== settings || narrow.matches)
+  for (const c of cards) setOpen(c, chosen[choiceKey(c)] ?? (c !== settings || narrow.matches))
   tabs()
 }
 narrow.onchange = phone.onchange = arrange
 
 addEventListener('keydown', (e) => {
   if (e.target instanceof HTMLInputElement && e.target.type !== 'range') return
-  if (e.code === 'Space' && !(e.target as Element).closest?.('button, summary, select')) {
+  if (e.code === 'Space' && !(e.target as Element).closest?.('button, select')) {
     e.preventDefault()
     toggleRun()
   } else if (e.key === 'r' && !e.ctrlKey && !e.metaKey) rebuild()
