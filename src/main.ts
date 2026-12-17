@@ -115,6 +115,7 @@ function refresh(): void {
   $('tools').replaceChildren(...HAZARDS.map((h) => {
     const b = pressable('', tool === h, () => {
       tool = tool === h ? null : h
+      if (tool) $<HTMLDetailsElement>('tweaks').open = true
       refresh()
     })
     b.title = h.blurb
@@ -134,6 +135,11 @@ function refresh(): void {
     if (t.placement === 'part') box.append(el('p', { className: 'hint' }, phase === 'ready' ? '👆 Click the building to aim' : '👆 Click the building to launch'))
     else box.append(el('button', { className: 'wide', onclick: () => addHazard({ type: t.type, params: { ...values[t.type] } }) }, phase === 'ready' ? '➕ Add' : '▶ Start now'))
   }
+  else box.append(el('p', {}, 'Pick a hazard to adjust it'))
+  peek('tweaks', tool?.label ?? '')
+  peek('hazards', tool?.label ?? '')
+  peek('queue', hazards.length ? String(hazards.length) : '')
+  peek('scenarios', preset ?? '')
   const aiming = tool?.placement === 'part'
   $('view').classList.toggle('aim', aiming)
   view.setGlassDim(aiming && !tool!.outside)
@@ -229,9 +235,8 @@ function gallery(): void {
     b.append(el('i', { ariaHidden: 'true' }, t.icon), t.label)
     return b
   }))
+  peek('buildings', template.label)
   $('about').replaceChildren(el('b', {}, template.facts), template.blurb)
-  // On phones the grid is a sideways strip, and redrawing it returns it to the start.
-  $('templates').querySelector('[aria-pressed=true]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
 }
 
 function loadTemplate(t: Template): void {
@@ -305,6 +310,7 @@ function readout(): void {
     ['💥 Broken', String(s.failed), s.failed > 0],
     ['🏢 Standing', `${Math.round((100 * s.standing) / s.members)}%`, s.standing < s.members * 0.9],
   ]
+  peek('readings', `${s.time.toFixed(1)} s, ${s.standing ? `${Math.round(Math.min(s.maxUtil, 9.99) * 100)}%` : 'down'}`)
   $('readout').replaceChildren(...cells.map(([k, v, hot]) => el('div', {}, el('span', {}, k), el('b', { className: hot ? 'hot' : '' }, v))))
 }
 
@@ -398,33 +404,69 @@ function segments(): void {
   }))
 }
 
-// Below this width the left panel has no room for settings and failures, so they become tabs on the right.
+// ---- Sections ---------------------------------------------------------------
+
+// Below these widths the left side has less room, so some of its sections become tabs on the right.
 const narrow = matchMedia('(max-width: 1000px)')
+const phone = matchMedia('(max-width: 640px)')
+const cards = [...document.querySelectorAll<HTMLDetailsElement>('.card')]
 let tab = 'Hazards'
-function tabs(): void {
-  if (!narrow.matches) return
-  $('right').dataset.tab = tab
-  $('tabs').replaceChildren(...['Hazards', 'Building', 'Failures'].map((t) => pressable(t === 'Failures' && logCount ? `${t} ${logCount}` : t, tab === t, () => {
-    tab = t
-    $('right').scrollTop = 0
-    tabs()
-  })))
+
+/** Short text in a section's bar: what it holds while it is closed. */
+function peek(id: string, text: string): void {
+  $(id).querySelector('.peek')!.textContent = text
 }
-function arrange(): void {
-  const settings = $<HTMLDetailsElement>('building')
-  if (narrow.matches) $('right').append(settings, $('failures'))
-  else {
-    $('readings').before(settings)
-    $('left').append($('failures'))
+
+function tabs(): void {
+  peek('failures', logCount ? String(logCount) : '')
+  for (const c of cards) c.hidden = narrow.matches && c.parentElement === $('right') && c.dataset.tab !== tab
+  // Updated in place: a tap would be lost if the button were replaced halfway through.
+  for (const [t, b] of tabButtons) {
+    const text = t === 'Failures' && logCount ? `${t} ${logCount}` : t
+    if (b.textContent !== text) b.textContent = text
+    b.setAttribute('aria-pressed', String(t === tab))
   }
-  settings.open = narrow.matches
+}
+const tabButtons = new Map(['Hazards', 'Building', 'Failures'].map((t) => [t, pressable(t, false, () => {
+  tab = t
+  $('right').scrollTop = 0
+  tabs()
+})]))
+$('tabs').append(...tabButtons.values())
+
+/** Which sections the user has opened or closed, kept apart for wide and narrow screens. */
+function choices(): Record<string, boolean> {
+  try {
+    return JSON.parse(localStorage.getItem('sections') ?? '{}') ?? {}
+  } catch {
+    return {}
+  }
+}
+const choiceKey = (c: HTMLElement) => `${narrow.matches ? 'narrow' : 'wide'}:${c.id}`
+for (const c of cards)
+  c.querySelector('summary')!.onclick = () => {
+    try {
+      // The click is about to flip it.
+      localStorage.setItem('sections', JSON.stringify({ ...choices(), [choiceKey(c)]: !c.open }))
+    } catch { /* Not remembered, but it still opens and closes. */ }
+  }
+
+function arrange(): void {
+  const [left, right] = [$('left'), $('right')]
+  const [buildings, settings, readings, failures] = ['buildings', 'building', 'readings', 'failures'].map($)
+  if (narrow.matches) {
+    left.append(buildings, readings)
+    right.append(...(phone.matches ? [buildings] : []), settings, failures)
+  } else left.append(buildings, settings, readings, failures)
+  const chosen = choices()
+  for (const c of cards) c.open = chosen[choiceKey(c)] ?? (c !== settings || narrow.matches)
   tabs()
 }
-narrow.onchange = arrange
+narrow.onchange = phone.onchange = arrange
 
 addEventListener('keydown', (e) => {
   if (e.target instanceof HTMLInputElement && e.target.type !== 'range') return
-  if (e.code === 'Space' && !(e.target instanceof HTMLButtonElement)) {
+  if (e.code === 'Space' && !(e.target as Element).closest?.('button, summary, select')) {
     e.preventDefault()
     toggleRun()
   } else if (e.key === 'r' && !e.ctrlKey && !e.metaKey) rebuild()

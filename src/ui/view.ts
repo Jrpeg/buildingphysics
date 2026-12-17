@@ -97,7 +97,7 @@ export class View {
     this.renderer.setSize(w, h)
     this.camera.aspect = w / h
     // On phones there are panels above and below, so centre the view in the gap.
-    if (w <= 640) this.camera.setViewOffset(w, h, 0, h * 0.125, w, h)
+    if (w <= 640) this.camera.setViewOffset(w, h, 0, h * 0.13, w, h)
     else this.camera.clearViewOffset()
     this.camera.updateProjectionMatrix()
     this.particles.resize(h * this.renderer.getPixelRatio(), this.camera.fov)
