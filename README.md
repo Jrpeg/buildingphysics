@@ -50,3 +50,4 @@ Every push to `main` goes live at https://buildingphysicspri.vercel.app. Vercel 
 - A large block that breaks free stays rigid and crushes from the point of contact.
 - Falling blocks pass through loose rubble, and the oldest rubble is removed past 1,200 pieces.
 - Blast ignores shielding by walls or floors.
+- Fire stays on the storeys it starts on. Burning timber floors do not heat the frame, and nothing cools down.

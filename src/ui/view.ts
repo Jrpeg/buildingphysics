@@ -27,6 +27,13 @@ function loadColor(u: number): THREE.Color {
 
 export interface Hit { part: number; point: Vec3 }
 
+const SOOT = new THREE.Color(0x1d1815)
+const EMBER = new THREE.Color(0xff4a10)
+/** A floor blackens as it heats, then glows. */
+function scorch(color: number, heat: number): THREE.Color {
+  return tint.setHex(color).lerp(SOOT, Math.min(0.85, heat * 1.6)).lerp(EMBER, Math.max(0, heat - 0.45))
+}
+
 export class View {
   readonly camera = new THREE.PerspectiveCamera(42, 1, 0.5, 4000)
   readonly controls: OrbitControls
@@ -312,6 +319,10 @@ export class View {
         mat.opacity = this.stress ? 0.22 : 1
         mat.depthWrite = !this.stress
         mat.needsUpdate = true
+      }
+      if (kind === 'slab' && f) {
+        parts.forEach((i, k) => mesh.setColorAt(k, scorch(b.parts[i].color, f.util[i])))
+        mesh.instanceColor!.needsUpdate = true
       }
       if (kind === 'glass' || kind === 'slab' || kind === 'roof') continue
       parts.forEach((i, k) => mesh.setColorAt(k, this.stress && f ? (f.state[i] === 0 ? loadColor(f.util[i]) : tint.setHex(0x5b5f62)) : tint.setHex(b.parts[i].color)))

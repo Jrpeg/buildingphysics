@@ -45,6 +45,7 @@ function rebuild(frameCamera = false, run = false): void {
   phase = run ? 'running' : 'ready'
   $('log').replaceChildren(el('li', { className: 'empty' }, '✅ All holding'))
   logCount = 0
+  tabs()
   send({ type: 'build', id: ++buildId, spec, hazards, run })
   refresh()
 }
@@ -269,11 +270,15 @@ function specPanel(): void {
   }
   const bracing = el('input', { type: 'checkbox', checked: spec.bracing, onchange: () => change({ bracing: bracing.checked }) })
   const flexible = FLEXIBLE.includes(spec.shape)
+  // One line for whichever material was touched last; three would push the rest out of view.
+  const note = el('p', { className: 'note' })
+  const describe = (o: { name: string; blurb: string }) => note.replaceChildren(el('b', {}, `${o.name}: `), o.blurb)
+  describe(MATERIALS[spec.columns])
   const choose = (label: string, key: 'columns' | 'beams' | 'floors', options: Record<string, { icon: string; name: string; blurb: string }>) => {
     const select = el('select', {
-      title: options[spec[key]].blurb,
+      onfocus: () => describe(options[select.value]),
       onchange: () => {
-        select.title = options[select.value].blurb
+        describe(options[select.value])
         change({ [key]: select.value })
       },
     }, ...Object.entries(options).map(([id, o]) => el('option', { value: id, selected: id === spec[key], title: o.blurb }, `${o.icon} ${o.name}`)))
@@ -283,6 +288,7 @@ function specPanel(): void {
     choose(spec.wall[0] ? 'Walls' : 'Columns', 'columns', MATERIALS),
     choose('Beams', 'beams', MATERIALS),
     choose('Floors', 'floors', FLOORS),
+    note,
     ...SPEC_FIELDS.filter((p) => flexible || p.key === 'strength' || p.key === 'lean').map((p) => slider(p, spec[p.key as 'storeys'], (v) => change({ [p.key]: v }))),
     ...(flexible ? [el('label', { className: 'check' }, bracing, '╳ Diagonal bracing')] : []),
   )
@@ -311,6 +317,7 @@ function appendLog(f: FrameMessage): void {
   const room = 200 - logCount
   ol.append(...f.log.slice(0, Math.max(0, room)).map((l) => el('li', {}, el('time', {}, `${l.t.toFixed(2)}`), el('span', {}, l.label, el('small', {}, l.cause)))))
   logCount += f.log.length
+  tabs()
   if (room > 0 && logCount >= 200) ol.append(el('li', { className: 'empty' }, 'First 200 shown'))
 }
 
@@ -342,7 +349,8 @@ setInterval(() => {
   if (!hit || !hover) return
   const p = building.parts[hit.part]
   const member = p.kind === 'column' || p.kind === 'beam' || p.kind === 'brace'
-  const note = last?.state[hit.part] ? '💥 Broken loose' : member && last ? `🏋️ ${Math.round(last.util[hit.part] * 100)}% loaded` : ''
+  const heat = p.kind === 'slab' && last ? last.util[hit.part] : 0
+  const note = last?.state[hit.part] ? '💥 Broken loose' : heat ? `🔥 ${Math.round(heat * 100) * 10} °C` : member && last ? `🏋️ ${Math.round(last.util[hit.part] * 100)}% loaded` : ''
   tip.replaceChildren(p.label, el('small', {}, note))
   tip.style.left = `${Math.min(hover[0] + 16, innerWidth - 240)}px`
   tip.style.top = `${hover[1] + 16}px`
@@ -378,12 +386,41 @@ function segments(): void {
     send({ type: 'speed', speed })
     segments()
   })))
-  $('modes').replaceChildren(...(['Building', 'Loads'] as const).map((m) => pressable(m === 'Loads' ? '🌡️ Loads' : '🏢 Building', view.stress === (m === 'Loads'), () => {
-    view.setStress(m === 'Loads')
-    $('legend').hidden = !view.stress
-    segments()
+  $('modes').replaceChildren(...(['Building', 'Loads'] as const).map((m) => {
+    const b = pressable(m === 'Loads' ? '🌡️ ' : '🏢 ', view.stress === (m === 'Loads'), () => {
+      view.setStress(m === 'Loads')
+      $('legend').hidden = !view.stress
+      segments()
+    })
+    b.ariaLabel = m
+    b.append(el('span', { className: 'word' }, m))
+    return b
+  }))
+}
+
+// Below this width the left panel has no room for settings and failures, so they become tabs on the right.
+const narrow = matchMedia('(max-width: 1000px)')
+let tab = 'Hazards'
+function tabs(): void {
+  if (!narrow.matches) return
+  $('right').dataset.tab = tab
+  $('tabs').replaceChildren(...['Hazards', 'Building', 'Failures'].map((t) => pressable(t === 'Failures' && logCount ? `${t} ${logCount}` : t, tab === t, () => {
+    tab = t
+    $('right').scrollTop = 0
+    tabs()
   })))
 }
+function arrange(): void {
+  const settings = $<HTMLDetailsElement>('building')
+  if (narrow.matches) $('right').append(settings, $('failures'))
+  else {
+    $('readings').before(settings)
+    $('left').append($('failures'))
+  }
+  settings.open = narrow.matches
+  tabs()
+}
+narrow.onchange = arrange
 
 addEventListener('keydown', (e) => {
   if (e.target instanceof HTMLInputElement && e.target.type !== 'range') return
@@ -397,6 +434,7 @@ addEventListener('keydown', (e) => {
   }
 })
 
+arrange()
 segments()
 gallery()
 specPanel()

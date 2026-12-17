@@ -30,13 +30,14 @@
           <div class="ends"><span>No load</span><span>Fails</span></div>
         </div>
       </section>
-      <section class="grow">
+      <section class="grow" id="failures">
         <h2>Failures</h2>
         <ol id="log" class="log"></ol>
       </section>
     </aside>
 
     <aside id="right" class="panel" aria-label="Hazards and scenarios">
+      <div class="seg" id="tabs" role="group" aria-label="Panel"></div>
       <section>
         <h2>Hazards</h2>
         <div id="tools" class="tools"></div>
@@ -58,7 +59,7 @@
 
     <nav id="transport" class="panel" aria-label="Simulation controls">
       <button id="run" class="primary">Run</button>
-      <button id="reset">↺ Reset</button>
+      <button id="reset" aria-label="Reset">↺ <span class="word">Reset</span></button>
       <div class="seg" id="speeds" role="group" aria-label="Speed"></div>
       <div class="seg" id="modes" role="group" aria-label="View"></div>
       <label class="sway">〰️ Sway <select id="exaggerate"><option value="1">×1</option><option value="10">×10</option><option value="50">×50</option></select></label>

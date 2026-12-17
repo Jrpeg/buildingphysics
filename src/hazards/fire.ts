@@ -4,7 +4,7 @@ export const fire: HazardDef = {
   type: 'fire',
   icon: '🔥',
   label: 'Fire',
-  blurb: 'Heat weakens the frame.',
+  blurb: 'Heat weakens the frame and the floors. Windows crack and timber burns.',
   placement: 'none',
   params: [
     { key: 'storey', label: '🏢 Storey', min: 1, max: 60, step: 1, value: 10, unit: '' },

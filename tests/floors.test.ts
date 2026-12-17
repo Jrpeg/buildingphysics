@@ -38,4 +38,20 @@ describe('floors', () => {
     expect(punched('steel', 20)).toBeLessThan(bars)
     for (const f of ['plain', 'cement', 'brick', 'stone'] as const) expect(punched(f, 20)).toBeGreaterThan(bars)
   }, 60000)
+
+  it('in a 600 °C fire timber and steel floors fall while reinforced concrete and stone hold', () => {
+    const fallen = (floors: FloorId, peak: number) => {
+      const sim = new Simulation({ ...office, storeys: 8, floors })
+      sim.addHazard({ type: 'fire', params: { storey: 5, floors: 1, peak, time: 5 } })
+      for (let i = 0; i < 20 * 60; i++) sim.step()
+      const lost = sim.b.parts.filter((p, i) => p.kind === 'slab' && sim.state[i]).length
+      sim.dispose()
+      return lost
+    }
+    for (const f of ['timber', 'steel'] as const) expect(fallen(f, 600)).toBeGreaterThan(10)
+    for (const f of ['concrete', 'stone'] as const) expect(fallen(f, 600)).toBe(0)
+    // Only timber carries on burning after a cooler fire.
+    expect(fallen('timber', 400)).toBeGreaterThan(10)
+    expect(fallen('steel', 400)).toBe(0)
+  }, 120000)
 })

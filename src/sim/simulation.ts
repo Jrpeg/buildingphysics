@@ -20,6 +20,8 @@ const ETA = 0.002
 /** Detached chunks with more parts than this fall through loose rubble rather than balancing on it. */
 const BIG = 40
 const MAX_LOOSE = 1200
+/** Floors this hot are alight, °C. */
+const IGNITE = 300
 
 export interface LogEntry { t: number; label: string; cause: string }
 export interface Effect { type: 'glass' | 'dust' | 'blast' | 'flame' | 'smoke'; pos: Vec3; size: number }
@@ -137,6 +139,7 @@ export class Simulation {
   readonly b: Building
   readonly frame: FrameSolver
   readonly state: Uint8Array
+  /** Load over capacity for members. For floors, heat from 0 (cold) to 1 (1000 °C). */
   readonly util: Float32Array
   readonly log: LogEntry[] = []
   effects: Effect[] = []
@@ -157,6 +160,9 @@ export class Simulation {
   private readonly glass: number[] = []
   private readonly damage: Float32Array
   private readonly temp: Float32Array
+  /** Temperature of each floor piece in °C, by part, and when the heated ones caught fire. */
+  private readonly floorTemp: Float32Array
+  private readonly lit = new Map<number, number>()
   private readonly Le: Float64Array
   private readonly axial: Float64Array
   private readonly modes: string[] = []
@@ -189,6 +195,7 @@ export class Simulation {
     this.util = new Float32Array(P)
     this.damage = new Float32Array(P)
     this.temp = new Float32Array(M).fill(20)
+    this.floorTemp = new Float32Array(P).fill(20)
     this.Le = new Float64Array(M)
     this.axial = new Float64Array(M)
     this.partBody = new Array(P).fill(null)
@@ -282,14 +289,63 @@ export class Simulation {
 
   heatStorey(storey: number, T: number): void {
     this.b.members.forEach((m, i) => m.storey === storey && this.heat(i, T))
+    // The floor that takes the heat is the one overhead.
+    this.b.parts.forEach((p, i) => p.kind === 'slab' && p.storey === storey && this.heatFloor(i, T))
+    // Windows crack one after another as the room heats up.
+    for (const i of this.glass) if (this.b.parts[i].storey === storey && this.state[i] === STANDING && T > IGNITE + ((i * 37) % 200)) this.shatter(i)
   }
 
-  /** Heat every member whose middle is within r of a point. */
+  /** Heat every member and floor piece whose middle is within r of a point. */
   heatNear(at: Vec3, r: number, T: number): void {
     this.b.memberPart.forEach((part, i) => {
       const p = this.b.parts[part].pos
       if (Math.hypot(p[0] - at[0], p[1] - at[1], p[2] - at[2]) < r) this.heat(i, T)
     })
+    this.b.parts.forEach(({ kind, pos: p }, i) => {
+      if (kind === 'slab' && Math.hypot(p[0] - at[0], p[1] - at[1], p[2] - at[2]) < r) this.heatFloor(i, T)
+    })
+  }
+
+  private heatFloor(i: number, T: number): void {
+    if (this.state[i] !== STANDING || this.floorTemp[i] >= T) return
+    this.floorTemp[i] = T
+    if (T >= IGNITE && !this.lit.has(i)) this.lit.set(i, this.time)
+  }
+
+  /** Share of its cold strength a floor piece has left. */
+  private floorStrength(i: number): number {
+    return lookup(this.floor.hot, this.floorTemp[i])
+  }
+
+  /** Burning floors get hotter, weaken, and fall once they cannot carry their everyday load. */
+  private burnFloors(): void {
+    const flaming: number[] = []
+    for (const [i, since] of this.lit) {
+      if (this.state[i] === GONE) {
+        this.lit.delete(i)
+        continue
+      }
+      if (this.floor.burns) this.floorTemp[i] = Math.max(this.floorTemp[i], Math.min(900, this.floorTemp[i] + 25 * DT))
+      this.util[i] = this.floorTemp[i] / 1000
+      // Anything else only burns until the contents of the room are used up.
+      if (this.time - since < (this.floor.burns ? 90 : 30)) flaming.push(i)
+      // No two pieces are quite alike, so they do not all go at once.
+      const uneven = 1 + 0.15 * Math.sin(i * 12.9898)
+      if (this.state[i] === STANDING && this.floorStrength(i) * this.k * (1 - this.damage[i]) < this.floor.use * uneven) {
+        const p = this.b.parts[i]
+        if (this.b.panelParts[p.owner].every((q) => this.state[q] === STANDING))
+          this.record(p.label, this.floor.burns ? 'Burned through' : this.floor.crumbles ? 'Cracked by heat' : 'Sagged in the heat')
+        this.breakStanding(i, '')
+      }
+    }
+    // A few flames a step, wherever they land, looks like a steady blaze.
+    for (let k = Math.min(3, flaming.length / 8); k > 0; k--) {
+      if (this.rand() > k) break
+      const i = flaming[Math.floor(this.rand() * flaming.length)]
+      const pos = this.worldPos(i)
+      if (this.state[i] === STANDING) pos[1] -= 0.35 * this.b.spec.storeyH
+      this.effects.push({ type: 'flame', pos, size: 1.6 })
+    }
   }
 
   private heat(i: number, T: number): void {
@@ -441,6 +497,7 @@ export class Simulation {
     }
     // Work in the frame of the moving ground: shaking becomes a sideways pull on everything.
     this.world.gravity = { x: -this.ag[0], y: -G0, z: -this.ag[1] }
+    this.burnFloors()
     if (this.topologyDirty) this.refreshTopology()
 
     this.stepBodies()
@@ -523,7 +580,7 @@ export class Simulation {
   private energyLimit(i: number): number {
     const p = this.b.parts[i]
     let E = 500
-    if (p.kind === 'slab') E = this.floor.energy * (this.b.panels[p.owner].area / 36)
+    if (p.kind === 'slab') E = this.floor.energy * this.floorStrength(i) * (this.b.panels[p.owner].area / 36)
     else if (p.kind === 'roof') E = 2e4
     else if (p.kind !== 'glass') E = breakEnergy(this.b.members[p.owner], this.k)
     return E * (1 - this.damage[i])
@@ -531,7 +588,7 @@ export class Simulation {
 
   private forceLimit(i: number): number {
     const p = this.b.parts[i]
-    if (p.kind === 'slab') return this.floor.force
+    if (p.kind === 'slab') return this.floor.force * this.floorStrength(i)
     if (p.kind === 'roof') return 2e5
     return p.kind === 'glass' ? 1e3 : breakForce(this.b.members[p.owner], this.k) * (1 - this.damage[i])
   }
